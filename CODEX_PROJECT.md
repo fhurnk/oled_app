@@ -4,16 +4,15 @@ This file is written for Codex agents. Read it before editing the project.
 
 ## Current Version
 
-- Current app version: `v2.0.0-alpha`
+- Current app version: `v2.0.1-alpha`
 - Python source of truth: `APP_VERSION` in `oled_app/constants.py`
 - Human changelog: `CHANGELOG.md`
 - Version archive: `docs/versions/`
 - Structured manifest: `docs/project_manifest.json`
 
-The active prerelease is the mutable `v2.0.0-alpha`, which begins the v2
-interface migration from stable `v1.9.1`. All migration checkpoints update the
-same tag, version note and GitHub prerelease; do not create `alpha-2`,
-`alpha-3`, or another project version unless the user explicitly asks. Stage 0
+The active prerelease is `v2.0.1-alpha`. The v2 migration began with
+`v2.0.0-alpha`, based on stable `v1.9.1`. Advance the version only at the
+user's request. Stage 0
 is recorded in `docs/v2_functional_parity_checklist.md`; Stage 1's tested
 FastAPI/React/WebView2 onedir prototype and Stage 2's simulator-first
 SMU/spectrometer WebSocket PoC are in `oled_v2_app.py`, `oled_v2/`,
@@ -207,11 +206,11 @@ For a normal release:
 
 The release script uses `gh` when available, otherwise GitHub REST API with `GITHUB_TOKEN` or `GH_TOKEN`.
 
-During the v2 migration, keep `APP_VERSION` at `2.0.0-alpha`, move the existing
-`v2.0.0-alpha` tag to each published checkpoint, and update the same prerelease:
+Publish the first `v2.0.1-alpha` checkpoint with a new tag and mark the
+GitHub Release as a prerelease:
 
 ```powershell
-.\env\Scripts\python.exe .\scripts\create_github_release.py v2.0.0-alpha --prerelease --latest false --update-existing
+.\env\Scripts\python.exe .\scripts\create_github_release.py v2.0.1-alpha --prerelease --latest false
 ```
 
 Run every network publication command outside the restricted Codex sandbox: `gh auth status`, branch and tag pushes, and GitHub Release creation or editing. From Codex, request unsandboxed/escalated execution so the process can use the real `%APPDATA%`, Windows Credential Manager, and keyring. A failed authentication check inside the sandbox is not authoritative; repeat it outside the sandbox before asking the user to log in again.

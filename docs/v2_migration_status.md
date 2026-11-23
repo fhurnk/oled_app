@@ -1,10 +1,13 @@
 # Статус Перехода На v2.0
 
-Дата обновления: 2026-10-15
+Дата обновления: 2026-11-23
 
-Рабочая версия: `v2.0.0-alpha`
+Рабочая версия: `v2.0.1-alpha`
 
 Стабильная база: `v1.9.1`
+
+Checkpoint 30 вошёл в `v2.0.1-alpha`. В обеих версиях приложения доступны
+Tonghui TH1992, графики dI/dV и dV/dI и проверяемый OSR для Ossila.
 
 Checkpoint 29 исправил исчезновение интерфейса при изменении исключённых
 четвертей отчёта, выборе спектрального пикселя и индивидуальных сеток напряжений.
@@ -21,14 +24,13 @@ Checkpoint 27 восстановил прежнюю карту пикселей 
 
 ## Политика Единого Alpha-Релиза
 
-Весь переход до функционального соответствия накапливается в одном prerelease
-`v2.0.0-alpha`.
+Текущие изменения перехода накапливаются в `v2.0.1-alpha`.
 
 - версии `alpha-2`, `alpha-3` и подобные не создаются;
-- `APP_VERSION` остаётся `2.0.0-alpha` на всех внутренних этапах;
-- файл `docs/versions/v2.0.0-alpha.md`, changelog и GitHub Release обновляются
+- `APP_VERSION` остаётся `2.0.1-alpha` на внутренних этапах этого пререлиза;
+- файл `docs/versions/v2.0.1-alpha.md`, changelog и GitHub Release обновляются
   после каждого опубликованного checkpoint;
-- тег `v2.0.0-alpha` передвигается на последний проверенный alpha-commit;
+- тег `v2.0.1-alpha` передвигается на последний проверенный alpha-commit;
 - релиз остаётся prerelease и не помечается latest;
 - новая версия создаётся только после завершения перехода или явного решения
   пользователя.
@@ -36,9 +38,9 @@ Checkpoint 27 восстановил прежнюю карту пикселей 
 Команды повторной публикации после первого checkpoint:
 
 ```powershell
-git tag -f v2.0.0-alpha
-git push --force oled_app refs/tags/v2.0.0-alpha
-.\env\Scripts\python.exe .\scripts\create_github_release.py v2.0.0-alpha --prerelease --latest false --update-existing
+git tag -f v2.0.1-alpha
+git push --force oled_app refs/tags/v2.0.1-alpha
+.\env\Scripts\python.exe .\scripts\create_github_release.py v2.0.1-alpha --prerelease --latest false --update-existing
 ```
 
 Сетевые команды выполняются вне sandbox согласно `AGENTS.md`.

@@ -1,7 +1,7 @@
 {
   "name": "oled-measurement-app-v2-frontend",
   "private": true,
-  "version": "2.0.0-alpha",
+  "version": "2.0.1-alpha",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",

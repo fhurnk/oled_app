@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# Checkpoint 30 keeps the shared mutable prerelease version.
-APP_VERSION = "2.0.0-alpha"
+APP_VERSION = "2.0.1-alpha"
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
 
 CONFIG_FILE = "series_config.json"
