@@ -8,6 +8,46 @@ from typing import Callable, Optional
 from .tonghui import TonghuiTH1992
 
 
+def read_ossila_setting(channel, index: int, setting: str) -> Optional[int]:
+    command = f"smu{index} get {setting}"
+    reply = str(getattr(channel.get, setting)(format=None)).strip()
+    if setting == "osr" and reply.casefold() == "command not found":
+        return None
+    maximum = 19 if setting == "osr" else 5
+    try:
+        value = float(reply)
+        if value.is_integer() and 0 <= value <= maximum:
+            return int(value)
+    except ValueError:
+        pass
+    raise RuntimeError(f"Ossila SMU{index}: ответ на {command}: {reply!r}.")
+
+
+def set_ossila_setting(channel, index: int, setting: str, value: int) -> None:
+    # A successful setter is silent. Read separately so an error from the
+    # setter cannot be consumed as the reply to the following getter.
+    reply = getattr(channel.set, setting)(value, format=None)
+    if reply and reply.strip():
+        raise RuntimeError(f"Ossila SMU{index}: ответ на smu{index} set {setting} {value}: {reply.strip()!r}.")
+    actual = read_ossila_setting(channel, index, setting)
+    if actual != value:
+        detail = str(actual) if actual is not None else "Command not found"
+        raise RuntimeError(f"Ossila SMU{index}: после установки {setting.upper()} {value} получен ответ {detail}.")
+
+
+def open_ossila(address: str):
+    import xtralien
+
+    device = xtralien.Device(address)
+    try:
+        read_ossila_setting(device.smu1, 1, "range")
+        read_ossila_setting(device.smu2, 2, "range")
+    except Exception as exc:
+        device.close()
+        raise RuntimeError(f"На {address} не удалось подтвердить Ossila. {exc}") from exc
+    return device
+
+
 def safe_shutdown_smu(smu) -> bool:
     """Try to bring both SMU channels to a safe state on the current connection."""
 
@@ -64,9 +104,7 @@ def shutdown_smu_with_reconnect(
     if device_factory is None and isinstance(smu, TonghuiTH1992):
         device_factory = TonghuiTH1992
     if device_factory is None:
-        import xtralien
-
-        device_factory = xtralien.Device
+        device_factory = open_ossila
 
     for attempt in range(1, max(1, int(attempts)) + 1):
         time.sleep(max(0.0, float(retry_delay_s)))

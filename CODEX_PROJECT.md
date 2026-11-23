@@ -16,6 +16,8 @@ Checkpoint 32 uses source voltage autorange and sense current autorange
 for TH1992 voltage sourcing. Numeric replies include command context on failure.
 Checkpoint 33 polls output state after switching. A COM8 diagnostic confirmed
 delayed enable readback on both channels, paired V/I at a 0 V setpoint, and shutdown.
+Checkpoint 34 validates Ossila via read-only range queries before configuring it.
+Confirmed Ossila devices that reject OSR reads keep their current ADC speed.
 
 The active prerelease is `v2.0.1-alpha`. The v2 migration began with
 `v2.0.0-alpha`, based on stable `v1.9.1`. Advance the version only at the

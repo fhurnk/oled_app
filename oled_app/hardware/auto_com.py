@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 
 from oled_app.constants import HARDWARE_MODE_REAL
+from oled_app.hardware.ossila import open_ossila
 from oled_app.hardware.simulator import uninstall_simulator_modules
 from oled_app.hardware.smu import uses_tonghui
 
@@ -35,21 +36,14 @@ def find_ossila_com_port(log: Optional[Callable[[str], None]] = None) -> Optiona
     preferred = [port for port in ports if any(word in port_text(port) for word in preferred_words)]
     candidates = preferred + [port for port in ports if port not in preferred]
 
-    try:
-        uninstall_simulator_modules()
-        import xtralien
-    except Exception:
-        return str(getattr(preferred[0], "device", "")) if preferred else None
+    uninstall_simulator_modules()
 
     for port in candidates:
         device = str(getattr(port, "device", "") or "")
         if not device:
             continue
         try:
-            with xtralien.Device(device) as smu:
-                osr = float(smu.smu1.get.osr())
-                if not osr.is_integer() or not 0 <= osr <= 19:
-                    raise ValueError("Ossila не подтвердила OSR.")
+            open_ossila(device).close()
             if log:
                 log(f"Авто-COM Ossila: найден {device}")
             return device

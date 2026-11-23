@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from oled_app.hardware.auto_com import effective_com_port
-from oled_app.hardware.smu import open_smu
+from oled_app.hardware.smu import open_smu, start_voltage_measurement
 from oled_app.measurements.ivl import IVLParams, ivl_differential, run_ivl_cycle
 from oled_app.settings import DEFAULT_APP_SETTINGS
 from oled_v2.ivl import IvlController
@@ -190,6 +190,7 @@ class TestSmuMeasurement(unittest.TestCase):
         def acquire(osr, dwell):
             elapsed = 0.0
             smu = Mock(smu1=Mock(), smu2=Mock())
+            smu.smu2.get.range.return_value = 4
             voltage = 0.0
 
             def advance(seconds):
@@ -207,7 +208,8 @@ class TestSmuMeasurement(unittest.TestCase):
             smu.smu1.set.voltage.side_effect = set_voltage
             for channel in (smu.smu1, smu.smu2):
                 channel.measure.side_effect = measure
-                channel.get.osr.return_value = osr
+                channel.get.osr.side_effect = [5, osr]
+                channel.set.osr.return_value = ""
             with patch("time.sleep", side_effect=advance), patch("time.perf_counter", side_effect=lambda: elapsed):
                 cycle = run_ivl_cycle(
                     smu, "dummy", 1, IVLParams(sweep_end=0.2, sweep_increment=0.1,
@@ -215,10 +217,47 @@ class TestSmuMeasurement(unittest.TestCase):
                     app_settings={"hardware_mode": "real", "ossila_osr": osr},
                 )
             for channel in (smu.smu1, smu.smu2):
-                channel.set.osr.assert_called_once_with(osr, response=0)
-                channel.get.osr.assert_called_once()
+                channel.set.osr.assert_called_once_with(osr, format=None)
+                self.assertEqual(channel.get.osr.call_count, 2)
             return cycle["data"][1]["Point interval (s)"]
 
         self.assertAlmostEqual(acquire(2, 0.01), 0.018)
         self.assertAlmostEqual(acquire(8, 0.01), 0.042)
         self.assertAlmostEqual(acquire(2, 0.04), 0.048)
+
+    def test_ossila_with_unsupported_osr_query_uses_existing_speed(self):
+        smu = Mock(smu1=Mock(), smu2=Mock())
+        smu.smu1.get.osr.return_value = "Command not found\r\n"
+        smu.smu2.get.osr.return_value = "5\n"
+        smu.smu2.get.range.return_value = "4\n"
+        log = Mock()
+        settings = {"hardware_mode": "real", "ossila_osr": 8}
+        with patch("oled_app.hardware.smu.time.sleep"):
+            start_voltage_measurement(smu, IVLParams(), settings, log)
+        for channel in (smu.smu1, smu.smu2):
+            channel.set.osr.assert_not_called()
+            channel.set.enabled.assert_called_once_with(True, response=0)
+        self.assertIn("Command not found", log.call_args.args[0])
+
+    def test_ossila_rejects_unrecognized_port_before_sending_setters(self):
+        smu = Mock(smu1=Mock(), smu2=Mock())
+        smu.smu1.get.range.return_value = "Command not found\n"
+        with patch("xtralien.Device", return_value=smu):
+            with self.assertRaisesRegex(RuntimeError, r"COM9.*smu1 get range.*Command not found"):
+                open_smu("COM9", {"hardware_mode": "real"})
+        self.assertEqual(smu.smu1.set.mock_calls, [])
+        self.assertEqual(smu.smu2.set.mock_calls, [])
+        smu.close.assert_called_once()
+
+    def test_ossila_reports_rejected_osr_change_before_enabling_outputs(self):
+        smu = Mock(smu1=Mock(), smu2=Mock())
+        smu.smu1.get.osr.return_value = "5\n"
+        smu.smu2.get.osr.return_value = "5\n"
+        smu.smu1.set.osr.return_value = "Command not found\n"
+        settings = {"hardware_mode": "real", "ossila_osr": 8}
+        with patch("oled_app.hardware.smu.time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, r"SMU1.*smu1 set osr 8.*Command not found"):
+                start_voltage_measurement(smu, IVLParams(), settings, Mock())
+        smu.smu1.get.osr.assert_called_once_with(format=None)
+        smu.smu1.set.enabled.assert_not_called()
+        smu.smu2.set.enabled.assert_not_called()

@@ -7,6 +7,7 @@ import time
 from oled_app.constants import HARDWARE_MODE_REAL, SMU_TONGHUI
 from oled_app.settings import load_app_settings
 
+from .ossila import open_ossila, read_ossila_setting, set_ossila_setting
 from .tonghui import TonghuiTH1992
 
 
@@ -15,8 +16,11 @@ def uses_tonghui(settings) -> bool:
 
 
 def open_smu(address: str, settings=None):
-    if uses_tonghui(settings if settings is not None else load_app_settings()):
+    settings = settings if settings is not None else load_app_settings()
+    if uses_tonghui(settings):
         return TonghuiTH1992(address)
+    if settings.get("hardware_mode") == HARDWARE_MODE_REAL:
+        return open_ossila(address)
     import xtralien
 
     return xtralien.Device(address)
@@ -30,22 +34,31 @@ def start_voltage_measurement(smu, params, settings, log) -> None:
         smu.configure(params.current_limit_mA, float(config.get("photodiode_limit_uA", 100)), nplc)
         log(f"Tonghui TH1992: CH1 OLED, CH2 фотодиод, 2 провода, NPLC={nplc:g}.")
     else:
-        smu.smu2.set.range(params.photodiode_range, response=0)
-        time.sleep(0.05)
+        real_ossila = (settings or {}).get("hardware_mode") == HARDWARE_MODE_REAL
         osr = (settings or {}).get("ossila_osr")
         if osr is not None and not isinstance(osr, int):
             raise ValueError("OSR Ossila должен быть целым числом от 1 до 9.")
         if osr is not None and osr not in range(1, 10):
             raise ValueError("OSR Ossila должен быть от 1 до 9.")
         # The simulator has no ADC speed setting.
-        if osr is not None and (settings or {}).get("hardware_mode") == HARDWARE_MODE_REAL:
-            for index, channel in enumerate((smu.smu1, smu.smu2), 1):
-                channel.set.osr(osr, response=0)
-                time.sleep(0.05)
-                actual = float(channel.get.osr())
-                if actual != osr:
-                    raise RuntimeError(f"Ossila SMU{index}: прибор вернул OSR {actual:g} вместо {osr}.")
-            log(f"Ossila: подтверждён OSR {osr} на обоих каналах.")
+        if osr is not None and real_ossila:
+            channels = ((1, smu.smu1), (2, smu.smu2))
+            current_osr = [read_ossila_setting(channel, index, "osr") for index, channel in channels]
+            if None in current_osr:
+                log("Ossila: прошивка ответила Command not found на запрос OSR. "
+                    "Измерение продолжится с текущей скоростью прибора.")
+            else:
+                for (index, channel), previous in zip(channels, current_osr):
+                    if previous != osr:
+                        set_ossila_setting(channel, index, "osr", osr)
+                log(f"Ossila: подтверждён OSR {osr} на обоих каналах.")
+        if real_ossila:
+            actual_range = read_ossila_setting(smu.smu2, 2, "range")
+            if actual_range != params.photodiode_range:
+                set_ossila_setting(smu.smu2, 2, "range", params.photodiode_range)
+        else:
+            smu.smu2.set.range(params.photodiode_range, response=0)
+            time.sleep(0.05)
 
     for channel, voltage in ((smu.smu1, 0), (smu.smu2, params.photodiode_bias_V)):
         channel.set.voltage(voltage, response=0)
