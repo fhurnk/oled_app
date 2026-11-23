@@ -4,6 +4,7 @@ from collections import deque
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import socket
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -11,6 +12,7 @@ from unittest.mock import Mock, patch
 from xtralien import Device as XtralienDevice
 
 from oled_app.hardware.auto_com import effective_com_port
+from oled_app.hardware.ossila import shutdown_smu_with_reconnect
 from oled_app.hardware.smu import open_smu, start_voltage_measurement
 from oled_app.measurements.ivl import IVLParams, ivl_differential, run_ivl_cycle
 from oled_app.settings import DEFAULT_APP_SETTINGS
@@ -33,6 +35,7 @@ class TonghuiSerial:
         }
         self.ignore_source_mode = False
         self.invalid_measurement = False
+        self.measurement_chunks = None
         self.delay_output_state = False
         self.pending_output_states = {}
 
@@ -53,6 +56,9 @@ class TonghuiSerial:
         if command == "*IDN?":
             reply = self.identity
         elif command == ":MEAS? (@1,2)":
+            if self.measurement_chunks is not None:
+                self.replies.extend(self.measurement_chunks)
+                return len(data)
             voltage = float(self.values[":SOUR1:VOLT"])
             reply = "9.91e37,0,-5,-1e-6" if self.invalid_measurement else f"{voltage},{voltage / 1000},-5,-1e-6"
         elif command.endswith("?"):
@@ -79,7 +85,7 @@ class TonghuiSerial:
         self.replies.append((reply + "\n").encode("ascii"))
         return len(data)
 
-    def readline(self, _limit):
+    def read_until(self, *, size):
         return self.replies.popleft() if self.replies else b""
 
 
@@ -149,6 +155,45 @@ class TestSmuMeasurement(unittest.TestCase):
                 query.assert_called_once_with(":OUTP1:STAT?")
             self.assertTrue(smu.shutdown())
         self.assertEqual(instrument.commands.count(":OUTP1:STAT ON"), 1)
+
+    def test_tonghui_reads_delayed_measurement_fragments_as_one_sample(self):
+        instrument = TonghuiSerial()
+        instrument.measurement_chunks = [b"6.0,0.00", b"", b"012,-5.0,-3e-6\r\n"]
+        with patch("serial.Serial", return_value=instrument), open_smu("COM12", th_settings()) as smu:
+            clock = Mock()
+            clock.monotonic.side_effect = [0.0, 0.0, 3.1, 3.4]
+            with patch("oled_app.hardware.tonghui.time", clock):
+                self.assertEqual(smu.measure_pair(), ((6.0, 0.00012), (-5.0, -3e-6)))
+        self.assertEqual(instrument.commands.count(":MEAS? (@1,2)"), 1)
+
+    def test_tonghui_timeout_confirms_outputs_on_fresh_connection(self):
+        instrument = TonghuiSerial()
+        recovery = TonghuiSerial()
+        instrument.measurement_chunks = [b"4.76,"]
+        with patch("serial.Serial", side_effect=[instrument, recovery]), open_smu("COM12", th_settings()) as smu:
+            clock = Mock()
+            clock.monotonic.side_effect = [0.0, 0.0, 5.0]
+            with patch("oled_app.hardware.tonghui.time", clock):
+                with self.assertRaisesRegex(TimeoutError, r":MEAS\? .*5 с.*5 байт"):
+                    smu.measure_pair()
+            instrument.replies.append(b"0.00012,-5,-3e-6\n")
+            self.assertTrue(shutdown_smu_with_reconnect(smu, "COM12", attempts=1, retry_delay_s=0))
+        self.assertEqual(instrument.commands, ["*IDN?", ":MEAS? (@1,2)", ":OUTP1:STAT OFF", ":OUTP2:STAT OFF"])
+        self.assertIn(":OUTP1:STAT?", recovery.commands)
+        self.assertIn(":OUTP2:STAT?", recovery.commands)
+
+    def test_tonghui_lan_preserves_partial_line_across_read_timeout(self):
+        network = Mock()
+        network.__enter__ = Mock(return_value=network)
+        network.__exit__ = Mock(return_value=False)
+        network.sendall.return_value = None
+        network.recv.side_effect = [
+            b"Tonghui,TH1992,123,1.0\n", b":MEAS? (@1,2)\n6,0.00012,", socket.timeout(), b"-5,-3e-6\n",
+        ]
+        settings = th_settings()
+        with patch("socket.create_connection", return_value=network), open_smu("127.0.0.1:5025", settings) as smu:
+            self.assertEqual(smu.measure_pair(), ((6.0, 0.00012), (-5.0, -3e-6)))
+        self.assertEqual([call.args[0] for call in network.sendall.call_args_list], [b"*IDN?\n", b":MEAS? (@1,2)\n"])
 
     def test_wrong_identity_and_overload_are_rejected(self):
         settings = th_settings()

@@ -7,6 +7,23 @@ import re
 import socket
 import time
 from contextlib import ExitStack
+from functools import partial
+
+
+_READ_POLL_S = 0.25
+_MAX_REPLY_BYTES = 1024
+_QUERY_TIMEOUT_S = 3.0
+_MEASUREMENT_TIMEOUT_S = 5.0
+
+
+def _read_tcp_chunk(sock: socket.socket) -> bytes:
+    try:
+        chunk = sock.recv(_MAX_REPLY_BYTES)
+    except socket.timeout:
+        return b""
+    if not chunk:
+        raise ConnectionError("TH1992 закрыл TCP-соединение.")
+    return chunk
 
 
 def validate_connection(address: str) -> None:
@@ -22,20 +39,24 @@ class TonghuiTH1992:
     def __init__(self, address: str):
         validate_connection(address)
         self._connection = ExitStack()
+        self._receive_buffer = b""
+        self._reply_desynchronized = False
         try:
             if address.upper().startswith("COM") and ":" not in address:
                 from serial import Serial
 
                 self._stream = self._connection.enter_context(
-                    Serial(address, baudrate=115200, timeout=3, write_timeout=3)
+                    Serial(address, baudrate=115200, timeout=_READ_POLL_S, write_timeout=3)
                 )
                 self._stream.reset_input_buffer()
+                self._read_chunk = partial(self._stream.read_until, size=_MAX_REPLY_BYTES)
                 self._write_bytes = self._stream.write
             else:
                 host, _, port = address.rpartition(":")
                 sock = self._connection.enter_context(socket.create_connection((host, int(port)), timeout=3))
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                self._stream = self._connection.enter_context(sock.makefile("rb"))
+                sock.settimeout(_READ_POLL_S)
+                self._read_chunk = partial(_read_tcp_chunk, sock)
                 self._write_bytes = sock.sendall
             self.identity = self.query("*IDN?")
             if not re.search(r"\bTH1992[AB]?\b", self.identity, re.IGNORECASE):
@@ -61,17 +82,31 @@ class TonghuiTH1992:
         if written is not None and written != len(data):
             raise OSError(f"TH1992: неполная отправка команды {command}")
 
-    def query(self, command: str) -> str:
+    def query(self, command: str, *, timeout: float = _QUERY_TIMEOUT_S) -> str:
+        if self._reply_desynchronized:
+            raise OSError("TH1992: после сбоя чтения требуется переподключение.")
         self.write(command)
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            line = self._stream.readline(1024)
-            if not line.endswith(b"\n"):
-                break
-            reply = line.decode("ascii").strip()
-            if reply and not reply.startswith((":", "*")):
-                return reply
-        raise OSError(f"TH1992: нет полного ответа на {command}")
+        deadline = time.monotonic() + timeout
+        while True:
+            line, separator, tail = self._receive_buffer.partition(b"\n")
+            if len(line) >= _MAX_REPLY_BYTES:
+                self._reply_desynchronized = True
+                raise OSError(f"TH1992: слишком длинная строка ответа на {command}.")
+            if separator:
+                self._receive_buffer = tail
+                reply = line.decode("ascii").strip()
+                if reply and not reply.startswith((":", "*")):
+                    return reply
+                continue
+            if time.monotonic() >= deadline:
+                self._reply_desynchronized = True
+                received = "без данных" if not line else f"получено {len(line)} байт без конца строки"
+                raise TimeoutError(f"TH1992: нет полного ответа на {command} за {timeout:g} с ({received}).")
+            try:
+                self._receive_buffer += self._read_chunk()
+            except OSError as exc:
+                self._reply_desynchronized = True
+                raise OSError(f"TH1992: сбой чтения ответа на {command}. {exc}") from exc
 
     def configure(self, current_limit_mA: float, photodiode_limit_uA: float, nplc: float) -> None:
         if not (0 < current_limit_mA <= 3030 and 0 < photodiode_limit_uA <= 3_030_000):
@@ -88,7 +123,7 @@ class TonghuiTH1992:
         self.smu2.configure(photodiode_limit_uA / 1_000_000, nplc)
 
     def measure(self, channels: str, count: int) -> tuple[float, ...]:
-        reply = self.query(f":MEAS? (@{channels})")
+        reply = self.query(f":MEAS? (@{channels})", timeout=_MEASUREMENT_TIMEOUT_S)
         try:
             values = tuple(map(float, reply.split(",")))
         except ValueError as exc:
@@ -108,6 +143,10 @@ class TonghuiTH1992:
                 self.write(f":OUTP{channel}:STAT OFF")
             except (OSError, ValueError):
                 confirmed = False
+        # After a missing reply, a late measurement must never be matched to
+        # a subsequent status query. Confirm shutdown after reconnecting.
+        if self._reply_desynchronized:
+            return False
         for channel in (1, 2):
             try:
                 self._wait_output_state(channel, enabled=False)

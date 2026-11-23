@@ -193,7 +193,10 @@ def run_ivl_cycle(
         smu.smu1.set.voltage(float(set_v), response=0)
         time.sleep(params.sweep_time_per_point)
 
-        (voltage_led, current_led), (voltage_pd, current_pd) = measure_pair(smu)
+        try:
+            (voltage_led, current_led), (voltage_pd, current_pd) = measure_pair(smu)
+        except TimeoutError as exc:
+            raise TimeoutError(f"ВАЯХ, точка {idx}/{len(voltage_values)} ({set_v:g} В). {exc}") from exc
         sample_at = time.perf_counter()
         if first_sample_at is None:
             first_sample_at = sample_at
