@@ -8,6 +8,8 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+from xtralien import Device as XtralienDevice
+
 from oled_app.hardware.auto_com import effective_com_port
 from oled_app.hardware.smu import open_smu, start_voltage_measurement
 from oled_app.measurements.ivl import IVLParams, ivl_differential, run_ivl_cycle
@@ -189,36 +191,43 @@ class TestSmuMeasurement(unittest.TestCase):
     def test_ossila_osr_and_settle_time_both_change_point_cadence(self):
         def acquire(osr, dwell):
             elapsed = 0.0
-            smu = Mock(smu1=Mock(), smu2=Mock())
-            smu.smu2.get.range.return_value = 4
+            smu = XtralienDevice()
             voltage = 0.0
+            channel_osr = {"smu1": 5, "smu2": 5}
 
             def advance(seconds):
                 nonlocal elapsed
                 elapsed += seconds
 
-            def set_voltage(value, **_kwargs):
+            def respond(command, **_kwargs):
                 nonlocal voltage
-                voltage = value
+                channel, action, *args = command.split()
+                if action == "measure":
+                    advance(0.002 * channel_osr[channel])
+                    return f"[{voltage:.6f},{voltage / 1000:.6f}]\n"
+                if args == ["osr"] and action == "get":
+                    return f"{channel_osr[channel]}\n"
+                if action == "set" and args[0] == "osr":
+                    channel_osr[channel] = int(args[1])
+                if command == "smu2 get range":
+                    return "4\n"
+                if channel == "smu1" and action == "set" and args[0] == "voltage":
+                    voltage = float(args[1])
+                return ""
 
-            def measure():
-                advance(0.002 * osr)
-                return [(voltage, voltage / 1000)]
-
-            smu.smu1.set.voltage.side_effect = set_voltage
-            for channel in (smu.smu1, smu.smu2):
-                channel.measure.side_effect = measure
-                channel.get.osr.side_effect = [5, osr]
-                channel.set.osr.return_value = ""
+            smu.command = Mock(side_effect=respond)
             with patch("time.sleep", side_effect=advance), patch("time.perf_counter", side_effect=lambda: elapsed):
                 cycle = run_ivl_cycle(
                     smu, "dummy", 1, IVLParams(sweep_end=0.2, sweep_increment=0.1,
                                                 sweep_time_per_point=dwell), lambda _msg: None,
                     app_settings={"hardware_mode": "real", "ossila_osr": osr},
                 )
-            for channel in (smu.smu1, smu.smu2):
-                channel.set.osr.assert_called_once_with(osr, format=None)
-                self.assertEqual(channel.get.osr.call_count, 2)
+            commands = [call.args[0] for call in smu.command.call_args_list]
+            self.assertEqual(commands[:11], [
+                "smu1 get osr", "smu2 get osr", f"smu1 set osr {osr}", "smu1 get osr",
+                f"smu2 set osr {osr}", "smu2 get osr", "smu2 get range", "smu1 set voltage 0",
+                "smu2 set voltage -5.0", "smu1 set enabled True", "smu2 set enabled True",
+            ])
             return cycle["data"][1]["Point interval (s)"]
 
         self.assertAlmostEqual(acquire(2, 0.01), 0.018)
@@ -226,38 +235,32 @@ class TestSmuMeasurement(unittest.TestCase):
         self.assertAlmostEqual(acquire(2, 0.04), 0.048)
 
     def test_ossila_with_unsupported_osr_query_uses_existing_speed(self):
-        smu = Mock(smu1=Mock(), smu2=Mock())
-        smu.smu1.get.osr.return_value = "Command not found\r\n"
-        smu.smu2.get.osr.return_value = "5\n"
-        smu.smu2.get.range.return_value = "4\n"
+        smu = XtralienDevice()
+        replies = {"smu1 get osr": "Command not found\r\n", "smu2 get osr": "5\n", "smu2 get range": "4\n"}
+        smu.command = Mock(side_effect=lambda command, **_kwargs: replies.get(command, ""))
         log = Mock()
         settings = {"hardware_mode": "real", "ossila_osr": 8}
         with patch("oled_app.hardware.smu.time.sleep"):
             start_voltage_measurement(smu, IVLParams(), settings, log)
-        for channel in (smu.smu1, smu.smu2):
-            channel.set.osr.assert_not_called()
-            channel.set.enabled.assert_called_once_with(True, response=0)
+        commands = [call.args[0] for call in smu.command.call_args_list]
+        self.assertFalse(any(" set osr " in command for command in commands))
+        self.assertEqual(commands[-2:], ["smu1 set enabled True", "smu2 set enabled True"])
         self.assertIn("Command not found", log.call_args.args[0])
 
     def test_ossila_rejects_unrecognized_port_before_sending_setters(self):
-        smu = Mock(smu1=Mock(), smu2=Mock())
-        smu.smu1.get.range.return_value = "Command not found\n"
+        smu = Mock(return_value="Command not found\n")
         with patch("xtralien.Device", return_value=smu):
             with self.assertRaisesRegex(RuntimeError, r"COM9.*smu1 get range.*Command not found"):
                 open_smu("COM9", {"hardware_mode": "real"})
-        self.assertEqual(smu.smu1.set.mock_calls, [])
-        self.assertEqual(smu.smu2.set.mock_calls, [])
+        smu.assert_called_once_with("smu1 get range", format=None)
         smu.close.assert_called_once()
 
     def test_ossila_reports_rejected_osr_change_before_enabling_outputs(self):
-        smu = Mock(smu1=Mock(), smu2=Mock())
-        smu.smu1.get.osr.return_value = "5\n"
-        smu.smu2.get.osr.return_value = "5\n"
-        smu.smu1.set.osr.return_value = "Command not found\n"
+        smu = Mock(side_effect=["5\n", "5\n", "Command not found\n"])
         settings = {"hardware_mode": "real", "ossila_osr": 8}
         with patch("oled_app.hardware.smu.time.sleep"):
             with self.assertRaisesRegex(RuntimeError, r"SMU1.*smu1 set osr 8.*Command not found"):
                 start_voltage_measurement(smu, IVLParams(), settings, Mock())
-        smu.smu1.get.osr.assert_called_once_with(format=None)
-        smu.smu1.set.enabled.assert_not_called()
-        smu.smu2.set.enabled.assert_not_called()
+        self.assertEqual([call.args[0] for call in smu.call_args_list], [
+            "smu1 get osr", "smu2 get osr", "smu1 set osr 8",
+        ])

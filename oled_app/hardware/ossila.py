@@ -8,9 +8,9 @@ from typing import Callable, Optional
 from .tonghui import TonghuiTH1992
 
 
-def read_ossila_setting(channel, index: int, setting: str) -> Optional[int]:
+def read_ossila_setting(smu, index: int, setting: str) -> Optional[int]:
     command = f"smu{index} get {setting}"
-    reply = str(getattr(channel.get, setting)(format=None)).strip()
+    reply = str(smu(command, format=None)).strip()
     if setting == "osr" and reply.casefold() == "command not found":
         return None
     maximum = 19 if setting == "osr" else 5
@@ -23,13 +23,14 @@ def read_ossila_setting(channel, index: int, setting: str) -> Optional[int]:
     raise RuntimeError(f"Ossila SMU{index}: ответ на {command}: {reply!r}.")
 
 
-def set_ossila_setting(channel, index: int, setting: str, value: int) -> None:
+def set_ossila_setting(smu, index: int, setting: str, value: int) -> None:
     # A successful setter is silent. Read separately so an error from the
     # setter cannot be consumed as the reply to the following getter.
-    reply = getattr(channel.set, setting)(value, format=None)
+    command = f"smu{index} set {setting} {value}"
+    reply = smu(command, format=None)
     if reply and reply.strip():
-        raise RuntimeError(f"Ossila SMU{index}: ответ на smu{index} set {setting} {value}: {reply.strip()!r}.")
-    actual = read_ossila_setting(channel, index, setting)
+        raise RuntimeError(f"Ossila SMU{index}: ответ на {command}: {reply.strip()!r}.")
+    actual = read_ossila_setting(smu, index, setting)
     if actual != value:
         detail = str(actual) if actual is not None else "Command not found"
         raise RuntimeError(f"Ossila SMU{index}: после установки {setting.upper()} {value} получен ответ {detail}.")
@@ -40,8 +41,8 @@ def open_ossila(address: str):
 
     device = xtralien.Device(address)
     try:
-        read_ossila_setting(device.smu1, 1, "range")
-        read_ossila_setting(device.smu2, 2, "range")
+        read_ossila_setting(device, 1, "range")
+        read_ossila_setting(device, 2, "range")
     except Exception as exc:
         device.close()
         raise RuntimeError(f"На {address} не удалось подтвердить Ossila. {exc}") from exc

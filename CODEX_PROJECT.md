@@ -17,6 +17,7 @@ for TH1992 voltage sourcing. Numeric replies include command context on failure.
 Checkpoint 33 polls output state after switching. A COM8 diagnostic confirmed
 delayed enable readback on both channels, paired V/I at a 0 V setpoint, and shutdown.
 Checkpoint 34 validates Ossila via read-only range queries before configuring it.
+Build Xtralien commands one channel at a time because its dotted accessors mutate shared selection.
 Confirmed Ossila devices that reject OSR reads keep their current ADC speed.
 
 The active prerelease is `v2.0.1-alpha`. The v2 migration began with

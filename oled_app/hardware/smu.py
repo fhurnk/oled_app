@@ -42,25 +42,26 @@ def start_voltage_measurement(smu, params, settings, log) -> None:
             raise ValueError("OSR Ossila должен быть от 1 до 9.")
         # The simulator has no ADC speed setting.
         if osr is not None and real_ossila:
-            channels = ((1, smu.smu1), (2, smu.smu2))
-            current_osr = [read_ossila_setting(channel, index, "osr") for index, channel in channels]
+            current_osr = [read_ossila_setting(smu, index, "osr") for index in (1, 2)]
             if None in current_osr:
                 log("Ossila: прошивка ответила Command not found на запрос OSR. "
                     "Измерение продолжится с текущей скоростью прибора.")
             else:
-                for (index, channel), previous in zip(channels, current_osr):
+                for index, previous in enumerate(current_osr, 1):
                     if previous != osr:
-                        set_ossila_setting(channel, index, "osr", osr)
+                        set_ossila_setting(smu, index, "osr", osr)
                 log(f"Ossila: подтверждён OSR {osr} на обоих каналах.")
         if real_ossila:
-            actual_range = read_ossila_setting(smu.smu2, 2, "range")
+            actual_range = read_ossila_setting(smu, 2, "range")
             if actual_range != params.photodiode_range:
-                set_ossila_setting(smu.smu2, 2, "range", params.photodiode_range)
+                set_ossila_setting(smu, 2, "range", params.photodiode_range)
         else:
             smu.smu2.set.range(params.photodiode_range, response=0)
             time.sleep(0.05)
 
-    for channel, voltage in ((smu.smu1, 0), (smu.smu2, params.photodiode_bias_V)):
+    for index, voltage in ((1, 0), (2, params.photodiode_bias_V)):
+        # xtralien builds commands by accessor order on a single mutable object.
+        channel = getattr(smu, f"smu{index}")
         channel.set.voltage(voltage, response=0)
         if tonghui:
             channel.verify_voltage(voltage)
