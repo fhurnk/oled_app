@@ -127,29 +127,32 @@ class TonghuiChannel:
 
     def configure(self, current_limit_A: float, nplc: float) -> None:
         index = self.index
-        self._device.write(
-            f":OUTP{index}:OFF:MODE HIZ;:SOUR{index}:FUNC:MODE VOLT;"
-            f":SOUR{index}:FUNC:SHAP DC;:SOUR{index}:VOLT:MODE FIX;"
-            f":SOUR{index}:VOLT:RANG:AUTO ON;"
-            f":SENS{index}:FUNC Power;:SENS{index}:REM OFF;"
-            f":SENS{index}:CURR:RANG:AUTO ON;:SENS{index}:VOLT:RANG:AUTO ON;"
-            f":SENS{index}:CURR:PROT {current_limit_A:.9g};"
-            f":SENS{index}:CURR:NPLC {nplc:.9g};:SENS{index}:VOLT:NPLC {nplc:.9g}"
-        )
-        for command, accepted in (
-            (f":SOUR{index}:FUNC:MODE?", {"VOLT", "VOLTAGE"}),
-            (f":SOUR{index}:FUNC:SHAP?", {"DC"}),
-            (f":SOUR{index}:VOLT:MODE?", {"FIX", "FIXED"}),
-            (f":SOUR{index}:VOLT:RANG:AUTO?", {"1", "ON"}),
-            (f":SENS{index}:FUNC:ON?", {"POW", "POWER"}),
-            (f":SENS{index}:REM?", {"0", "OFF"}),
+        self._device.write(f":OUTP{index}:OFF:MODE HIZ")
+        # Power mode makes the source settings available. Apply and check each setting
+        # separately so the next command does not depend on compound-command parsing.
+        for setter, query, accepted in (
+            (f":SENS{index}:FUNC Power", f":SENS{index}:FUNC:ON?", {"POW", "POWER"}),
+            (f":SOUR{index}:FUNC:MODE VOLT", f":SOUR{index}:FUNC:MODE?", {"VOLT", "VOLTAGE"}),
+            (f":SOUR{index}:FUNC:SHAP DC", f":SOUR{index}:FUNC:SHAP?", {"DC"}),
+            (f":SOUR{index}:VOLT:MODE FIX", f":SOUR{index}:VOLT:MODE?", {"FIX", "FIXED"}),
+            (f":SOUR{index}:VOLT:RANG:AUTO ON", f":SOUR{index}:VOLT:RANG:AUTO?", {"1", "ON"}),
+            (f":SENS{index}:REM OFF", f":SENS{index}:REM?", {"0", "OFF"}),
         ):
-            if self._device.query(command).upper() not in accepted:
-                raise RuntimeError(f"TH1992 CH{index}: не подтверждена настройка {command}")
+            self._device.write(setter)
+            reply = self._device.query(query)
+            if reply.strip('"').upper() not in accepted:
+                raise RuntimeError(
+                    f"TH1992 CH{index}: не подтверждена настройка {query}. "
+                    f"Прибор вернул {reply!r}, ожидалось {' / '.join(sorted(accepted))}."
+                )
+        self._device.write(f":SENS{index}:CURR:RANG:AUTO ON")
+        self._device.write(f":SENS{index}:VOLT:RANG:AUTO ON")
+        self._device.write(f":SENS{index}:CURR:PROT {current_limit_A:.9g}")
         limit = float(self._device.query(f":SENS{index}:CURR:PROT?"))
         if not math.isclose(limit, current_limit_A, rel_tol=0.001):
             raise RuntimeError(f"TH1992 CH{index}: ожидаемый предел {current_limit_A:g} А, прибор вернул {limit:g} А.")
         for quantity in ("CURR", "VOLT"):
+            self._device.write(f":SENS{index}:{quantity}:NPLC {nplc:.9g}")
             actual = float(self._device.query(f":SENS{index}:{quantity}:NPLC?"))
             if not math.isclose(actual, nplc, rel_tol=0.01):
                 raise RuntimeError(f"TH1992 CH{index}: ожидаемый NPLC {nplc:g}, прибор вернул {actual:g}.")

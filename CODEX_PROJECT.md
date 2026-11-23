@@ -10,6 +10,9 @@ This file is written for Codex agents. Read it before editing the project.
 - Version archive: `docs/versions/`
 - Structured manifest: `docs/project_manifest.json`
 
+Checkpoint 31 configures Tonghui TH1992 with individual SCPI commands and
+validates each channel's source settings before enabling outputs.
+
 The active prerelease is `v2.0.1-alpha`. The v2 migration began with
 `v2.0.0-alpha`, based on stable `v1.9.1`. Advance the version only at the
 user's request. Stage 0

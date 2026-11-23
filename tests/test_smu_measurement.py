@@ -22,7 +22,14 @@ class TonghuiSerial:
         self.identity = identity
         self.commands = []
         self.replies = deque()
-        self.values = {":OUTP1:STAT": "0", ":OUTP2:STAT": "0", ":SOUR1:VOLT": "0"}
+        self.values = {
+            ":OUTP1:STAT": "0",
+            ":OUTP2:STAT": "0",
+            ":SOUR1:VOLT": "0",
+            ":SOUR1:FUNC:MODE": "CURR",
+            ":SENS1:FUNC": "AMM",
+        }
+        self.ignore_source_mode = False
         self.invalid_measurement = False
 
     def __enter__(self):
@@ -35,21 +42,28 @@ class TonghuiSerial:
         self.replies.clear()
 
     def write(self, data):
-        for command in data.decode("ascii").strip().split(";"):
-            self.commands.append(command)
-            if command == "*IDN?":
-                reply = self.identity
-            elif command == ":MEAS? (@1,2)":
-                voltage = float(self.values[":SOUR1:VOLT"])
-                reply = "9.91e37,0,-5,-1e-6" if self.invalid_measurement else f"{voltage},{voltage / 1000},-5,-1e-6"
-            elif command.endswith("?"):
-                key = command[:-1].removesuffix(":FUNC:ON") + ":FUNC" if command.endswith(":FUNC:ON?") else command[:-1]
-                reply = self.values[key]
-            else:
-                key, value = command.split()
+        command = data.decode("ascii").strip()
+        self.commands.append(command)
+        if ";" in command:  # Emulate firmware that drops compound setup commands.
+            return len(data)
+        if command == "*IDN?":
+            reply = self.identity
+        elif command == ":MEAS? (@1,2)":
+            voltage = float(self.values[":SOUR1:VOLT"])
+            reply = "9.91e37,0,-5,-1e-6" if self.invalid_measurement else f"{voltage},{voltage / 1000},-5,-1e-6"
+        elif command.endswith("?"):
+            key = command[:-1]
+            if command.endswith(":FUNC:ON?"):
+                key = key.removesuffix(":ON")
+            reply = self.values[key]
+        else:
+            key, value = command.split()
+            if key != ":SOUR1:FUNC:MODE" or (
+                not self.ignore_source_mode and self.values[":SENS1:FUNC"] == "Power"
+            ):
                 self.values[key] = value
-                continue
-            self.replies.append((reply + "\n").encode("ascii"))
+            return len(data)
+        self.replies.append((reply + "\n").encode("ascii"))
         return len(data)
 
     def readline(self, _limit):
@@ -93,6 +107,8 @@ class TestSmuMeasurement(unittest.TestCase):
                 self.assertGreater(state["points"][1]["point_interval_s"], 0)
                 self.assertIn(":SENS1:CURR:PROT 0.01", instrument.commands)
                 self.assertIn(":SENS2:CURR:PROT 0.0001", instrument.commands)
+                self.assertLess(instrument.commands.index(":SENS1:FUNC Power"), instrument.commands.index(":SOUR1:FUNC:MODE VOLT"))
+                self.assertFalse(any(";" in command for command in instrument.commands))
                 self.assertLess(instrument.commands.index(":SENS2:REM OFF"), instrument.commands.index(":OUTP1:STAT ON"))
                 self.assertEqual(instrument.values[":OUTP1:STAT"], "OFF")
                 self.assertEqual(instrument.values[":OUTP2:STAT"], "OFF")
@@ -113,6 +129,15 @@ class TestSmuMeasurement(unittest.TestCase):
         with patch("serial.Serial", return_value=instrument), open_smu("COM12", settings) as smu:
             with self.assertRaisesRegex(ValueError, "перегрузку"):
                 smu.measure_pair()
+
+    def test_unconfirmed_source_mode_reports_reply_and_keeps_outputs_off(self):
+        instrument = TonghuiSerial()
+        instrument.ignore_source_mode = True
+        with patch("serial.Serial", return_value=instrument), open_smu("COM12", th_settings()) as smu:
+            with self.assertRaisesRegex(RuntimeError, r":SOUR1:FUNC:MODE\?.*'CURR'"):
+                smu.configure(current_limit_mA=1, photodiode_limit_uA=100, nplc=0.1)
+        self.assertNotIn(":OUTP1:STAT ON", instrument.commands)
+        self.assertNotIn(":OUTP2:STAT ON", instrument.commands)
 
     def test_ossila_osr_and_settle_time_both_change_point_cadence(self):
         def acquire(osr, dwell):
