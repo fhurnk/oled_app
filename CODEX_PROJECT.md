@@ -12,6 +12,8 @@ This file is written for Codex agents. Read it before editing the project.
 
 Checkpoint 31 configures Tonghui TH1992 with individual SCPI commands and
 validates each channel's source settings before enabling outputs.
+Checkpoint 32 uses source voltage autorange and sense current autorange
+for TH1992 voltage sourcing. Numeric replies include command context on failure.
 
 The active prerelease is `v2.0.1-alpha`. The v2 migration began with
 `v2.0.0-alpha`, based on stable `v1.9.1`. Advance the version only at the

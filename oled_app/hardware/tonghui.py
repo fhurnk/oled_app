@@ -146,14 +146,14 @@ class TonghuiChannel:
                     f"Прибор вернул {reply!r}, ожидалось {' / '.join(sorted(accepted))}."
                 )
         self._device.write(f":SENS{index}:CURR:RANG:AUTO ON")
-        self._device.write(f":SENS{index}:VOLT:RANG:AUTO ON")
+        # In voltage-source mode the voltage range is controlled by SOUR:VOLT:RANG.
         self._device.write(f":SENS{index}:CURR:PROT {current_limit_A:.9g}")
-        limit = float(self._device.query(f":SENS{index}:CURR:PROT?"))
+        limit = self._query_number(f":SENS{index}:CURR:PROT?")
         if not math.isclose(limit, current_limit_A, rel_tol=0.001):
             raise RuntimeError(f"TH1992 CH{index}: ожидаемый предел {current_limit_A:g} А, прибор вернул {limit:g} А.")
         for quantity in ("CURR", "VOLT"):
             self._device.write(f":SENS{index}:{quantity}:NPLC {nplc:.9g}")
-            actual = float(self._device.query(f":SENS{index}:{quantity}:NPLC?"))
+            actual = self._query_number(f":SENS{index}:{quantity}:NPLC?")
             if not math.isclose(actual, nplc, rel_tol=0.01):
                 raise RuntimeError(f"TH1992 CH{index}: ожидаемый NPLC {nplc:g}, прибор вернул {actual:g}.")
 
@@ -163,9 +163,18 @@ class TonghuiChannel:
         self._device.write(f":SOUR{self.index}:VOLT {value:.9g}")
 
     def verify_voltage(self, value: float) -> None:
-        actual = float(self._device.query(f":SOUR{self.index}:VOLT?"))
+        actual = self._query_number(f":SOUR{self.index}:VOLT?")
         if not math.isclose(actual, value, rel_tol=1e-6, abs_tol=1e-6):
             raise RuntimeError(f"TH1992 CH{self.index}: уставка {actual:g} В вместо {value:g} В.")
+
+    def _query_number(self, command: str) -> float:
+        reply = self._device.query(command)
+        try:
+            return float(reply)
+        except ValueError as exc:
+            raise RuntimeError(
+                f"TH1992 CH{self.index}: на {command} прибор вернул {reply!r} вместо числа."
+            ) from exc
 
     def enabled(self, enabled: bool, response=0) -> None:
         self._device.write(f":OUTP{self.index}:STAT {'ON' if enabled else 'OFF'}")

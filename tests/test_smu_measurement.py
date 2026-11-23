@@ -58,6 +58,11 @@ class TonghuiSerial:
             reply = self.values[key]
         else:
             key, value = command.split()
+            if key.endswith(":VOLT:RANG:AUTO") and key.startswith(":SENS"):
+                source = key.replace(":SENS", ":SOUR", 1).removesuffix(":VOLT:RANG:AUTO")
+                if self.values.get(f"{source}:FUNC:MODE") == "VOLT":
+                    self.replies.append(b"Source mode error\n")
+                    return len(data)
             if key != ":SOUR1:FUNC:MODE" or (
                 not self.ignore_source_mode and self.values[":SENS1:FUNC"] == "Power"
             ):
@@ -107,6 +112,10 @@ class TestSmuMeasurement(unittest.TestCase):
                 self.assertGreater(state["points"][1]["point_interval_s"], 0)
                 self.assertIn(":SENS1:CURR:PROT 0.01", instrument.commands)
                 self.assertIn(":SENS2:CURR:PROT 0.0001", instrument.commands)
+                for index in (1, 2):
+                    self.assertIn(f":SOUR{index}:VOLT:RANG:AUTO ON", instrument.commands)
+                    self.assertIn(f":SENS{index}:CURR:RANG:AUTO ON", instrument.commands)
+                    self.assertNotIn(f":SENS{index}:VOLT:RANG:AUTO ON", instrument.commands)
                 self.assertLess(instrument.commands.index(":SENS1:FUNC Power"), instrument.commands.index(":SOUR1:FUNC:MODE VOLT"))
                 self.assertFalse(any(";" in command for command in instrument.commands))
                 self.assertLess(instrument.commands.index(":SENS2:REM OFF"), instrument.commands.index(":OUTP1:STAT ON"))
@@ -136,6 +145,22 @@ class TestSmuMeasurement(unittest.TestCase):
         with patch("serial.Serial", return_value=instrument), open_smu("COM12", th_settings()) as smu:
             with self.assertRaisesRegex(RuntimeError, r":SOUR1:FUNC:MODE\?.*'CURR'"):
                 smu.configure(current_limit_mA=1, photodiode_limit_uA=100, nplc=0.1)
+        self.assertNotIn(":OUTP1:STAT ON", instrument.commands)
+        self.assertNotIn(":OUTP2:STAT ON", instrument.commands)
+
+    def test_protection_query_reports_instrument_error_with_channel_and_command(self):
+        instrument = TonghuiSerial()
+        with patch("serial.Serial", return_value=instrument), open_smu("COM12", th_settings()) as smu:
+            original_query = smu.query
+
+            def query(command):
+                if command == ":SENS1:CURR:PROT?":
+                    return "Source mode error"
+                return original_query(command)
+
+            with patch.object(smu, "query", side_effect=query):
+                with self.assertRaisesRegex(RuntimeError, r"CH1.*:SENS1:CURR:PROT\?.*Source mode error"):
+                    smu.configure(current_limit_mA=1, photodiode_limit_uA=100, nplc=0.1)
         self.assertNotIn(":OUTP1:STAT ON", instrument.commands)
         self.assertNotIn(":OUTP2:STAT ON", instrument.commands)
 
