@@ -13,6 +13,8 @@ import numpy as np
 from openpyxl import load_workbook
 
 from oled_app.hardware import prepare_hardware_environment, shutdown_smu_with_reconnect
+from oled_app.hardware.smu import current_limit_reached as at_current_limit
+from oled_app.hardware.smu import measure_pair, open_smu, start_voltage_measurement
 from oled_app.measurements.raw_io import RawCsvWriter, cleanup_raw_files, raw_csv_path
 from oled_app.processing.stability_results import (
     STABILITY_RAW_HEADERS,
@@ -215,7 +217,6 @@ def run_stability_measurement(
     shutdown_callback: Optional[Callable[[bool], None]] = None,
 ) -> Dict[str, Any]:
     prepare_hardware_environment(pixel_id, app_settings, log)
-    import xtralien
 
     output_dir.mkdir(parents=True, exist_ok=True)
     measurement_timestamp = timestamp_for_file()
@@ -253,17 +254,9 @@ def run_stability_measurement(
     shutdown_confirmed = True
 
     with RawCsvWriter(raw_file, STABILITY_RAW_HEADERS) as raw_writer:
-        with xtralien.Device(params.com_port) as smu:
+        with open_smu(params.com_port, app_settings) as smu:
             try:
-                smu.smu1.set.enabled(True, response=0)
-                smu.smu2.set.enabled(True, response=0)
-                try:
-                    smu.smu2.set.range(params.photodiode_range, response=0)
-                except Exception:
-                    pass
-                time.sleep(0.1)
-                smu.smu1.set.voltage(0, response=0)
-                smu.smu2.set.voltage(params.photodiode_bias_V, response=0)
+                start_voltage_measurement(smu, params, app_settings, log)
                 time.sleep(0.3)
 
                 start = time.monotonic()
@@ -306,10 +299,8 @@ def run_stability_measurement(
 
                     voltage_set_for_point = float(voltage_set)
                     smu.smu1.set.voltage(voltage_set_for_point, response=0)
-                    smu.smu2.set.voltage(params.photodiode_bias_V, response=0)
                     time.sleep(0.02)
-                    v_led, i_led = smu.smu1.measure()[0]
-                    v_pd, i_pd = smu.smu2.measure()[0]
+                    (v_led, i_led), (v_pd, i_pd) = measure_pair(smu)
                     i_led_mA = i_led * 1000.0
                     i_pd_uA = -i_pd * 1_000_000.0
                     j_led = current_density_mA_cm2(i_led_mA, params.pixel_area_mm2)
@@ -345,10 +336,10 @@ def run_stability_measurement(
                         }
                     )
 
-                    if i_led_mA > params.current_limit_mA:
+                    if at_current_limit(smu, i_led_mA, params.current_limit_mA):
                         current_limit_reached = True
                         current_limit_elapsed_s = float(elapsed)
-                        log(f"Аварийный стоп: ток {i_led_mA:.3f} мА > {params.current_limit_mA:.3f} мА")
+                        log(f"Аварийный стоп: ток {i_led_mA:.3f} мА, предел {params.current_limit_mA:.3f} мА.")
                         try:
                             smu.smu1.set.voltage(0, response=0)
                         except Exception:

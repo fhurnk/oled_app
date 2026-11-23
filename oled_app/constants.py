@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-# Checkpoint 29 keeps the shared mutable prerelease version.
+# Checkpoint 30 keeps the shared mutable prerelease version.
 APP_VERSION = "2.0.0-alpha"
 SCRIPT_DIR = Path(__file__).resolve().parent.parent
 
@@ -17,6 +17,8 @@ RAW_DATA_FOLDER = "raw_data"
 
 HARDWARE_MODE_REAL = "real"
 HARDWARE_MODE_SIM = "simulator"
+SMU_OSSILA = "Ossila"
+SMU_TONGHUI = "Tonghui TH1992"
 RAW_DATA_POLICY_KEEP_SEPARATE = "keep_separate"
 RAW_DATA_POLICY_DELETE_AFTER_XLSX = "delete_after_xlsx"
 

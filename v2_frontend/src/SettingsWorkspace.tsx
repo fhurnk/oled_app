@@ -4,7 +4,7 @@ import { type SettingsDocument, fetchSettings, saveSettings } from "./api";
 import { Button, Notice, Panel, SelectField, TextField } from "./design-system/components";
 
 type Tab = "general" | "simulator" | "camera" | "ivl" | "spectrum" | "stability";
-type Section = "measurement_units" | "spectral_calibration" | "camera" | "ivl_advanced" | "spectrum_advanced" | "stability_advanced";
+type Section = "tonghui" | "measurement_units" | "spectral_calibration" | "camera" | "ivl_advanced" | "spectrum_advanced" | "stability_advanced";
 
 const tabs: Array<[Tab, string]> = [
   ["general", "Общие"], ["simulator", "Эмулятор"], ["camera", "Камера"],
@@ -140,10 +140,22 @@ export default function SettingsWorkspace({ onSaved }: { onSaved: () => void }) 
           <div className="settings-grid settings-grid--wide">
             <TextField label="Корневая папка серий" value={draft.default_root} onChange={(event) => updateTop("default_root", event.currentTarget.value)} />
             <SelectField label="Режим оборудования" value={draft.hardware_mode} onChange={(event) => updateTop("hardware_mode", event.currentTarget.value as SettingsDocument["hardware_mode"])}><option value="simulator">Эмулятор</option><option value="real">Реальное оборудование</option></SelectField>
-            <TextField label="COM-порт" value={draft.com_port} onChange={(event) => updateTop("com_port", event.currentTarget.value)} />
             <SelectField label="Сырые CSV" value={draft.raw_data.policy} onChange={(event) => updateTop("raw_data", { ...draft.raw_data, policy: event.currentTarget.value as SettingsDocument["raw_data"]["policy"] })}><option value="keep_separate">Сохранять отдельно</option><option value="delete_after_xlsx">Удалять после XLSX</option></SelectField>
           </div>
-          <label className="settings-check"><input checked={draft.auto_com_port} type="checkbox" onChange={(event) => updateTop("auto_com_port", event.currentTarget.checked)} /><span>Автоматически определять COM-порт Ossila</span></label>
+          <h3>Источник-измеритель</h3>
+          <div className="settings-grid">
+            <SelectField label="Модель SMU" value={draft.smu_model} onChange={(event) => updateTop("smu_model", event.currentTarget.value as SettingsDocument["smu_model"])}><option>Ossila</option><option>Tonghui TH1992</option></SelectField>
+            {draft.smu_model === "Ossila" ? <>
+              <TextField label="COM-порт Ossila" value={draft.com_port} onChange={(event) => updateTop("com_port", event.currentTarget.value)} />
+              <TextField label="OSR Ossila (1 быстрее, 9 медленнее)" type="number" min={1} max={9} step={1} value={Number.isFinite(draft.ossila_osr) ? String(draft.ossila_osr) : ""} onChange={(event) => updateTop("ossila_osr", event.currentTarget.valueAsNumber)} />
+              <label className="settings-check"><input checked={draft.auto_com_port} type="checkbox" onChange={(event) => updateTop("auto_com_port", event.currentTarget.checked)} /><span>Автоматически определять COM-порт Ossila</span></label>
+            </> : <>
+              <TextField label="TH1992: COM USB CDC или IP:порт" value={draft.tonghui.address} onChange={(event) => updateNested("tonghui", "address", event.currentTarget.value)} />
+              {numberField("tonghui", "nplc", "TH1992: NPLC")}
+              {numberField("tonghui", "photodiode_limit_uA", "TH1992: предел тока фотодиода, мкА")}
+              <p className="settings-help">CH1 — OLED, CH2 — фотодиод. Подключение к Force +/−, два провода.</p>
+            </>}
+          </div>
           <h3>Единицы и коэффициенты</h3>
           <div className="settings-grid">
             {numberField("measurement_units", "pixel_area_mm2", "Площадь пикселя, мм²")}

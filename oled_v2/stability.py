@@ -1,4 +1,4 @@
-"""Backend-owned single-pixel stability sessions for the v2 simulator."""
+"""Backend-owned single-pixel stability sessions."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import threading
 from typing import Any, Dict, Optional
 from uuid import uuid4
 
-from oled_app.constants import HARDWARE_MODE_SIM
 from oled_app.measurements.stability import (
     StabilityParams,
     StabilitySetpointController,
@@ -19,6 +18,7 @@ from oled_app.series.paths import ensure_measurement_folder
 from oled_app.settings import load_app_settings
 
 from .logging_setup import log_directory
+from .measurement_hardware import configure_run, hardware_label, hardware_settings, is_real
 from .poc import utc_now
 
 
@@ -92,7 +92,8 @@ def validate_params(payload: Dict[str, Any]) -> StabilityParams:
 
 
 class StabilityController:
-    def __init__(self, output_root: Optional[Path] = None, series_service=None):
+    def __init__(self, output_root: Optional[Path] = None, series_service=None, *, allow_real=False):
+        self.allow_real = allow_real
         self.output_root = (
             Path(output_root) if output_root else log_directory().parent / "simulator_stability"
         )
@@ -134,8 +135,10 @@ class StabilityController:
 
     def preflight(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         params, target, use_ivl_start = self._prepare(payload)
+        settings = hardware_settings(self.allow_real)
+        instrument = hardware_label(settings)
         return {
-            "mode": "simulator",
+            "mode": settings["hardware_mode"],
             "params": public_params(params),
             "target": (
                 {key: target[key] for key in ("series_path", "pixel_id")} if target else None
@@ -146,14 +149,15 @@ class StabilityController:
             "ivl_voltage_at_target": target.get("ivl_voltage_at_target") if target else None,
             "output_root": target["series_path"] if target else str(self.output_root),
             "note": (
-                "Эмулятор: результат будет записан в журнал выбранной серии."
+                f"{instrument}. Результат будет записан в журнал выбранной серии."
                 if target else
-                "Эмулятор SIM_STABILITY: результат хранится отдельно от серий."
+                f"{instrument}. Результат хранится отдельно от серий."
             ),
         }
 
     def start(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         params, target, use_ivl_start = self._prepare(payload)
+        settings = hardware_settings(self.allow_real)
         with self._lock:
             if self._state["active"]:
                 raise RuntimeError("Измерение стабильности уже выполняется.")
@@ -172,7 +176,8 @@ class StabilityController:
             self._state = {
                 "status": "running", "active": True, "error": None,
                 "run_id": run_id, "started_at": utc_now(), "finished_at": None,
-                "pixel_id": target["pixel_id"] if target else "SIM_STABILITY",
+                "pixel_id": target["pixel_id"] if target else ("STABILITY" if is_real(settings) else "SIM_STABILITY"),
+                "instrument": hardware_label(settings),
                 "target": (
                     {key: target[key] for key in ("series_path", "pixel_id")}
                     if target else None
@@ -185,7 +190,7 @@ class StabilityController:
             }
             self._thread = threading.Thread(
                 target=self._run,
-                args=(params, target, run_id),
+                args=(params, target, run_id, settings),
                 daemon=True,
                 name="oled-v2-stability",
             )
@@ -251,15 +256,13 @@ class StabilityController:
             self._state["latest_point"] = public
             self._state["current_setpoint"] = public["target_setpoint"]
 
-    def _run(self, params: StabilityParams, target, run_id: str) -> None:
+    def _run(self, params: StabilityParams, target, run_id: str, settings) -> None:
         terminal = "failed"
         try:
             private = self.output_root / run_id
             private.mkdir(parents=True, exist_ok=False)
-            settings = deepcopy(load_app_settings())
-            settings["hardware_mode"] = HARDWARE_MODE_SIM
-            settings["simulator_config_path"] = str(private / "simulator_config.json")
-            pixel_id = target["pixel_id"] if target else "SIM_STABILITY"
+            standalone_id = configure_run(settings, private, params, self._log, "STABILITY")
+            pixel_id = target["pixel_id"] if target else standalone_id
             folder = (
                 ensure_measurement_folder(
                     Path(target["series_path"]), "STABILITY", pixel_id, target["pixel_row"]
@@ -280,6 +283,8 @@ class StabilityController:
                 shutdown_callback=self._shutdown_state,
             )
             public = {
+                "hardware_mode": settings["hardware_mode"],
+                "instrument": hardware_label(settings),
                 "file": str(result["file"]),
                 "raw_file": str(result["raw_file"]) if result.get("raw_file") else None,
                 "status": result["status"],

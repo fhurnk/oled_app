@@ -168,7 +168,6 @@ export default function StabilityWorkspace({initialTarget = null, guidedCamera =
   const unit = mode === "current" ? "мА" : "В";
   const guidedActive = Boolean(guided?.active);
   return <section className="stability-workspace">
-    <Notice title="Стабильность · эмулятор">Backend выполняет одиночный запуск, хранит live-точки и позволяет менять уставку без остановки. Для пикселя тестовой серии результат записывается в совместимый журнал; реальные приборы не включаются.</Notice>
     {guidedCamera && <Notice tone="warning" title="Измерение с камерой">После проверки параметров приложение сделает фото до измерения, запишет стабильность на видео и предложит контрольное фото после.</Notice>}
     {!connected && <Notice tone="warning" title="Соединение восстанавливается">Измерение продолжает выполняться на сервере; экран восстановит состояние.</Notice>}
     {error && <Notice tone="danger" title="Не удалось выполнить действие">{error}</Notice>}
@@ -177,7 +176,7 @@ export default function StabilityWorkspace({initialTarget = null, guidedCamera =
       <label>Пиксель <select disabled={busy || Boolean(state?.active) || guidedActive || guidedCamera} value={target?.pixel_id ?? ""} onChange={(event) => {
         setTarget(event.target.value && series ? {series_path: series.path, pixel_id: event.target.value} : null);
         setUseIvlStart(Boolean(event.target.value)); setPreflight(null);
-      }}><option value="">Отдельный запуск SIM_STABILITY</option>{series?.pixels.filter((pixel) => pixel.last_ivl_file).map((pixel) => <option value={pixel.pixel_id} key={pixel.pixel_id}>{pixel.pixel_id} · {pixel.status}</option>)}</select></label>
+        }}><option value="">Отдельный запуск</option>{series?.pixels.filter((pixel) => pixel.last_ivl_file).map((pixel) => <option value={pixel.pixel_id} key={pixel.pixel_id}>{pixel.pixel_id} · {pixel.status}</option>)}</select></label>
       {!series && <p>Чтобы записать результат в журнал, откройте тестовую серию в разделе «Серия».</p>}
       <label>Режим <select disabled={busy || Boolean(state?.active) || guidedActive} value={mode} onChange={(event) => { setMode(event.target.value as "current" | "voltage"); setPreflight(null); }}><option value="current">Удерживать ток</option><option value="voltage">Удерживать напряжение</option></select></label>
       {mode === "current" && target && <label className="ivl-checkbox"><input type="checkbox" checked={useIvlStart} disabled={busy || Boolean(state?.active)} onChange={(event) => { setUseIvlStart(event.target.checked); setPreflight(null); }} />Рассчитать старт как 90% напряжения последней ВАЯХ при выбранном токе</label>}

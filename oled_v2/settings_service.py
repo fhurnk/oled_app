@@ -13,7 +13,10 @@ from oled_app.constants import (
     RAW_DATA_FOLDER,
     RAW_DATA_POLICY_DELETE_AFTER_XLSX,
     RAW_DATA_POLICY_KEEP_SEPARATE,
+    SMU_OSSILA,
+    SMU_TONGHUI,
 )
+from oled_app.hardware.tonghui import validate_connection
 from oled_app.settings import (
     DEFAULT_APP_SETTINGS,
     app_settings_path,
@@ -27,6 +30,7 @@ class SettingsValidationError(ValueError):
 
 
 EDITABLE_SECTIONS = (
+    "tonghui",
     "measurement_units",
     "spectral_calibration",
     "camera",
@@ -61,6 +65,8 @@ class SettingsService:
             "hardware_mode": str(settings.get("hardware_mode") or HARDWARE_MODE_SIM),
             "com_port": str(settings.get("com_port") or "COM3"),
             "auto_com_port": bool(settings.get("auto_com_port", False)),
+            "smu_model": str(settings.get("smu_model") or SMU_OSSILA),
+            "ossila_osr": settings.get("ossila_osr", DEFAULT_APP_SETTINGS["ossila_osr"]),
             "simulator_config_path": str(settings.get("simulator_config_path") or ""),
             "raw_data": deepcopy(settings.get("raw_data") or {}),
         })
@@ -74,7 +80,7 @@ class SettingsService:
             raise SettingsValidationError("Ожидается объект настроек.")
         allowed = {
             "default_root", "hardware_mode", "com_port", "auto_com_port",
-            "simulator_config_path", "raw_data", *EDITABLE_SECTIONS,
+            "simulator_config_path", "raw_data", "smu_model", "ossila_osr", *EDITABLE_SECTIONS,
         }
         unknown = sorted(set(payload) - allowed)
         if unknown:
@@ -89,6 +95,28 @@ class SettingsService:
         updated["hardware_mode"] = mode
         updated["com_port"] = self._text(payload, "com_port", required=True)
         updated["auto_com_port"] = self._boolean(payload, "auto_com_port")
+        smu_model = payload.get("smu_model", current.get("smu_model", SMU_OSSILA))
+        if smu_model not in (SMU_OSSILA, SMU_TONGHUI):
+            raise SettingsValidationError("Выберите Ossila или Tonghui TH1992.")
+        updated["smu_model"] = smu_model
+        updated["ossila_osr"] = self._integer(
+            {"ossila_osr": payload.get("ossila_osr", current.get("ossila_osr", 5))}, "ossila_osr", 1, 9
+        )
+        tonghui = payload.get("tonghui", current.get("tonghui", DEFAULT_APP_SETTINGS["tonghui"]))
+        if not isinstance(tonghui, dict):
+            raise SettingsValidationError("Ожидаются настройки TH1992.")
+        self._only(tonghui, {"address", "nplc", "photodiode_limit_uA"}, "tonghui")
+        address = self._text(tonghui, "address")
+        if address or (mode == HARDWARE_MODE_REAL and smu_model == SMU_TONGHUI):
+            try:
+                validate_connection(address)
+            except ValueError as exc:
+                raise SettingsValidationError(str(exc)) from exc
+        updated["tonghui"] = {
+            "address": address,
+            "nplc": self._number(tonghui, "nplc", 0.001, 10),
+            "photodiode_limit_uA": self._number(tonghui, "photodiode_limit_uA", 0.001, 3_030_000),
+        }
         updated["simulator_config_path"] = self._text(
             payload, "simulator_config_path", required=True,
         )

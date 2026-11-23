@@ -171,7 +171,7 @@ class IvlSeriesTests(unittest.TestCase):
         self.assertIsNone(state["result"]["opening_voltage"])
 
     def test_unconfirmed_shutdown_never_journals_success(self):
-        with patch("oled_v2.ivl.safe_shutdown_smu", return_value=False):
+        with patch("oled_v2.ivl.shutdown_smu_with_reconnect", return_value=False):
             self.controller.start(self.input)
             state = wait_terminal(self.controller)
         self.assertEqual(state["status"], "failed")

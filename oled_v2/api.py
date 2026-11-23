@@ -87,9 +87,9 @@ def create_app(
     settings_service = SettingsService()
     report_service = ReportService(logger=logger)
     recalculation_service = RecalculationService(logger=logger)
-    ivl_controller = IvlController(series_service=series_service)
-    spectrum_controller = SpectrumController(series_service=series_service)
-    stability_controller = StabilityController(series_service=series_service)
+    ivl_controller = IvlController(series_service=series_service, allow_real=True)
+    spectrum_controller = SpectrumController(series_service=series_service, allow_real=True)
+    stability_controller = StabilityController(series_service=series_service, allow_real=True)
     camera_defaults = load_app_settings().get("camera", {})
     camera_controller = CameraController(
         logger=logger,

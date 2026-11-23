@@ -633,10 +633,10 @@ export default function SeriesWorkspace({
                 </div>
                 {selectedPixel && (
                   <>
-                    <Button variant="primary" onClick={() => onMeasureIvl?.({series_path: active.path, pixel_id: selectedPixel.pixel_id})}>ВАЯХ выбранного пикселя · эмулятор</Button>
+                    <Button variant="primary" onClick={() => onMeasureIvl?.({series_path: active.path, pixel_id: selectedPixel.pixel_id})}>ВАЯХ выбранного пикселя</Button>
                     <div className="pixel-inspector__actions">
-                      <Button compact onClick={() => onMeasureSpectrum?.({series_path: active.path, pixel_id: selectedPixel.pixel_id})}>Спектр выбранного пикселя · эмулятор</Button>
-                      <Button compact disabled={!selectedPixel.last_ivl_file} onClick={() => onMeasureStability?.({series_path: active.path, pixel_id: selectedPixel.pixel_id})}>Стабильность · эмулятор</Button>
+                      <Button compact onClick={() => onMeasureSpectrum?.({series_path: active.path, pixel_id: selectedPixel.pixel_id})}>Спектр выбранного пикселя</Button>
+                      <Button compact disabled={!selectedPixel.last_ivl_file} onClick={() => onMeasureStability?.({series_path: active.path, pixel_id: selectedPixel.pixel_id})}>Стабильность</Button>
                       <Button compact onClick={() => onOpenCamera?.({series_path: active.path, pixel_id: selectedPixel.pixel_id, station: "ivl"})}>Камера · ВАЯХ</Button>
                       <Button compact disabled={!selectedPixel.last_ivl_file} onClick={() => onOpenCamera?.({series_path: active.path, pixel_id: selectedPixel.pixel_id, station: "stability"})}>Камера · стабильность</Button>
                       {!selectedPixel.last_spectrum_file && (

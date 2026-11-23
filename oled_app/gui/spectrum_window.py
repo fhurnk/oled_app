@@ -9,6 +9,7 @@ from tkinter import messagebox, ttk
 from typing import Any, Dict, List, Optional
 
 from oled_app.hardware import effective_com_port
+from oled_app.hardware.smu import uses_tonghui
 from oled_app.measurements.spectrum import (
     SpectrumMeasurementController,
     SpectrumParams,
@@ -105,8 +106,9 @@ def open_spectrum_window(app) -> None:
     use_opening_var = tk.BooleanVar(value=bool(saved_spectrum.get("use_opening_voltage", True)))
     opening_info_var = tk.StringVar(value=f"V открытия: {first_opening:.3f} В" if first_opening is not None else "V открытия: нет")
 
+    tonghui = uses_tonghui(app.app_settings)
     fields = [
-        ("COM port", str(app.app_settings.get("com_port", "COM3"))),
+        ("COM port", app.app_settings["tonghui"]["address"] if tonghui else str(app.app_settings.get("com_port", "COM3"))),
         ("Voltage start, V", initial_spectrum_start_value(saved_spectrum, first_opening)),
         ("Voltage end, V", str(saved_spectrum.get("voltage_end_V", "5"))),
         ("Voltage step, V", str(saved_spectrum.get("voltage_step_V", "0.1"))),
@@ -115,10 +117,12 @@ def open_spectrum_window(app) -> None:
     ]
     vars_: Dict[str, tk.StringVar] = {}
     for row_idx, (label, default) in enumerate(fields, start=4):
-        ttk.Label(frame, text=label + ":").grid(row=row_idx, column=0, sticky="e", pady=3, padx=(0, 8))
+        connection = tonghui and label == "COM port"
+        caption = "TH1992" if connection else label
+        ttk.Label(frame, text=caption + ":").grid(row=row_idx, column=0, sticky="e", pady=3, padx=(0, 8))
         var = tk.StringVar(value=default)
         vars_[label] = var
-        ttk.Entry(frame, textvariable=var, width=18).grid(row=row_idx, column=1, sticky="w", pady=3)
+        ttk.Entry(frame, textvariable=var, width=22, state="readonly" if connection else "normal").grid(row=row_idx, column=1, sticky="w", pady=3)
 
     ttk.Checkbutton(frame, text="Стартовать от V открытия из журнала", variable=use_opening_var).grid(
         row=len(fields) + 4,

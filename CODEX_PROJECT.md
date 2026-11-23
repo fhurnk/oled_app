@@ -111,6 +111,10 @@ worker without holding the active-series lock.
 Checkpoint 29 fixes report-screen crashes when toggling excluded quarters,
 selecting spectral pixels or editing per-pixel voltage grids: React event values
 are captured synchronously before deferred state updates.
+Checkpoint 30 connects Ossila and Tonghui TH1992 to the Tkinter and v2 IVL,
+spectrum and stability entrypoints. The shared SCPI driver supports USB CDC
+and TCP, with CH1 for OLED and CH2 for the photodiode. IVL shows and exports
+measured point intervals, dI/dV and dV/dI. Physical instrument validation is pending.
 Current progress is in
 `docs/v2_migration_status.md`. The modular Tkinter launcher remains the default
 application until v2 passes the full parity and hardware checklist.

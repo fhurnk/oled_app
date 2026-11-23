@@ -32,6 +32,10 @@ IVL_RAW_HEADERS = [
     "current_photodiode_A",
     "current_led_mA",
     "current_photodiode_uA",
+    "point_interval_s",
+    "differential_voltage_V",
+    "dI_dV_mS",
+    "dV_dI_ohm",
 ]
 
 IVL_WORKBOOK_HEADERS = [
@@ -44,6 +48,10 @@ IVL_WORKBOOK_HEADERS = [
     "Photodiode current (uA)",
     "Luminance (cd/m^2)",
     "Measurement time (s)",
+    "Point interval (s)",
+    "Differential voltage (V)",
+    "dI/dV (mS)",
+    "dV/dI (Ohm)",
 ]
 
 
@@ -100,6 +108,10 @@ def raw_row_to_workbook_point(row: Dict[str, str], params: Any) -> Dict[str, Any
             _params_value(params, "luminance_calibration_model"),
         ),
         "Measurement time (s)": _float_or_none(row.get("elapsed_s")),
+        "Point interval (s)": _float_or_none(row.get("point_interval_s")),
+        "Differential voltage (V)": _float_or_none(row.get("differential_voltage_V")),
+        "dI/dV (mS)": _float_or_none(row.get("dI_dV_mS")),
+        "dV/dI (Ohm)": _float_or_none(row.get("dV_dI_ohm")),
     }
 
 
@@ -284,7 +296,7 @@ def save_ivl_workbook(pixel_id: str, filename: Path, params: Any, cycles: List[D
             y_photo = Reference(ws, min_col=7, min_row=header_row, max_row=max_row)
             chart.series.append(Series(y_current, xvalues, title_from_data=True))
             chart.series.append(Series(y_photo, xvalues, title_from_data=True))
-            ws.add_chart(chart, "H4")
+            ws.add_chart(chart, "O4")
         autosize_columns(ws, max_width=34)
 
     for ws in wb.worksheets:

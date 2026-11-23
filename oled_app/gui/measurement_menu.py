@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Tuple
 from PIL import Image, ImageTk
 
 from oled_app.hardware.probe import probe_hardware
+from oled_app.hardware.smu import uses_tonghui
 from oled_app.processing.ivl_preview import (
     create_ivl_thumbnail_from_workbook,
     ivl_thumbnail_needs_refresh,
@@ -481,8 +482,11 @@ def check_hardware_status(app) -> None:
         app._hardware_status_title.set("Оборудование: идет проверка")
     if getattr(app, "_hardware_status_detail", None) is not None:
         mode = hardware_mode_label(app.app_settings)
-        com_text = "авто-COM" if app.app_settings.get("auto_com_port") else f"COM: {app.app_settings.get('com_port', 'COM3')}"
-        app._hardware_status_detail.set(f"{mode}, {com_text}")
+        if uses_tonghui(app.app_settings):
+            connection = f"TH1992 {app.app_settings['tonghui']['address']}"
+        else:
+            connection = "Ossila, авто-COM" if app.app_settings.get("auto_com_port") else str(app.app_settings["com_port"])
+        app._hardware_status_detail.set(f"{mode}, {connection}")
 
     settings_snapshot: Dict[str, Any] = deepcopy(app.app_settings)
 

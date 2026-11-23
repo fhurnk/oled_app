@@ -13,7 +13,7 @@ import { CanvasRenderer } from "echarts/renderers";
 import type { LineSeriesOption } from "echarts/charts";
 import { useEffect, useRef } from "react";
 
-import type { PocPoint } from "./api";
+import type { IvlPoint, PocPoint } from "./api";
 import { chartTheme } from "./design-system/chartTheme";
 
 echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
@@ -22,8 +22,15 @@ type ChartOption = ComposeOption<
   LineSeriesOption | GridComponentOption | LegendComponentOption | TooltipComponentOption
 >;
 
-function LivePocChart({ points }: { points: Pick<PocPoint, "voltage_measured_V" | "current_mA" | "photodiode_uA">[] }) {
+type ChartPoint = Pick<PocPoint, "voltage_measured_V" | "current_mA" | "photodiode_uA">
+  & Partial<Pick<IvlPoint, "differential_voltage_V" | "conductance_mS" | "resistance_ohm">>;
+export type IvChartMode = "currents" | "conductance_mS" | "resistance_ohm";
+
+function LivePocChart({ points, mode = "currents" }: { points: ChartPoint[]; mode?: IvChartMode }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const differential = mode !== "currents";
+  const label = mode === "conductance_mS" ? "dI/dV, мСм" : "dV/dI, Ом";
+  const hasData = differential ? points.some((point) => point[mode] != null) : points.length > 0;
 
   useEffect(() => {
     if (!containerRef.current) {
@@ -73,20 +80,31 @@ function LivePocChart({ points }: { points: Pick<PocPoint, "voltage_measured_V" 
       yAxis: [
         {
           type: "value",
-          name: "I OLED, мА",
+          name: differential ? label : "I OLED, мА",
           nameTextStyle: { color: chartTheme.oled, fontSize: 9 },
           axisLabel: { color: chartTheme.axis, fontSize: 9 },
           splitLine: { lineStyle: { color: chartTheme.grid } }
         },
         {
           type: "value",
+          show: !differential,
           name: "I PD, мкА",
           nameTextStyle: { color: chartTheme.photodiode, fontSize: 9 },
           axisLabel: { color: chartTheme.axis, fontSize: 9 },
           splitLine: { show: false }
         }
       ],
-      series: [
+      series: differential ? [{
+        name: label,
+        type: "line",
+        showSymbol: points.length < 45,
+        symbolSize: 5,
+        lineStyle: { width: 2 },
+        data: points.map((point) => [
+          point.differential_voltage_V ?? point.voltage_measured_V,
+          point[mode] ?? "-",
+        ]),
+      }] : [
         {
           name: "Ток OLED",
           type: "line",
@@ -109,16 +127,16 @@ function LivePocChart({ points }: { points: Pick<PocPoint, "voltage_measured_V" 
       ]
     };
     chart.setOption(option, { notMerge: true });
-  }, [points]);
+  }, [points, mode, differential, label]);
 
   return (
     <div className="poc-chart-wrap">
-      <div className="poc-chart" ref={containerRef} role="img" aria-label="График тока OLED и фототока" />
-      {points.length === 0 && (
+      <div className="poc-chart" ref={containerRef} role="img" aria-label={differential ? label : "График тока OLED и фототока"} />
+      {!hasData && (
         <div className="poc-chart__empty">
           <span>⌁</span>
-          <strong>Ожидание потока</strong>
-          <p>Запустите эмулятор, чтобы увидеть точки SMU и фотодиода.</p>
+          <strong>Ожидание данных</strong>
+          <p>{differential ? "Для расчёта нужны две точки с различимым изменением сигнала." : "Точки появятся во время измерения."}</p>
         </div>
       )}
     </div>

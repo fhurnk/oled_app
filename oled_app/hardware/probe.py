@@ -10,10 +10,20 @@ from typing import Any, Dict, List, Tuple
 from oled_app.constants import HARDWARE_MODE_SIM, SCRIPT_DIR, SIM_CONFIG_FILE
 from oled_app.hardware.auto_com import effective_com_port
 from oled_app.hardware.simulator import uninstall_simulator_modules
+from oled_app.hardware.smu import open_smu, uses_tonghui
 from oled_app.settings import ensure_default_sim_config
 
 
 SPECTROMETER_PROBE_TIMEOUT_S = 5.0
+FROZEN_SPECTROMETER_COUNT_BASE = 10
+
+
+def frozen_spectrometer_probe() -> int:
+    import seabreeze
+    seabreeze.use("cseabreeze")
+    from seabreeze.spectrometers import list_devices
+
+    return FROZEN_SPECTROMETER_COUNT_BASE + min(len(list_devices()), 99)
 
 
 def probe_spectrometer(timeout_s: float = SPECTROMETER_PROBE_TIMEOUT_S) -> Tuple[str, int]:
@@ -31,9 +41,11 @@ def probe_spectrometer(timeout_s: float = SPECTROMETER_PROBE_TIMEOUT_S) -> Tuple
         "print('OLED_SPEC_COUNT=' + str(len(list_devices())))\n"
     )
     creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    frozen = getattr(sys, "frozen", False)
+    command = [sys.executable, "--spectrometer-probe"] if frozen else [sys.executable, "-c", script]
     try:
         completed = subprocess.run(
-            [sys.executable, "-c", script],
+            command,
             capture_output=True,
             text=True,
             timeout=max(float(timeout_s), 0.1),
@@ -45,6 +57,11 @@ def probe_spectrometer(timeout_s: float = SPECTROMETER_PROBE_TIMEOUT_S) -> Tuple
     except Exception:
         return "error", 0
 
+    if frozen:
+        count = completed.returncode - FROZEN_SPECTROMETER_COUNT_BASE
+        if 0 <= count <= 99:
+            return ("ok", count) if count else ("not_found", 0)
+        return "error", 0
     if completed.returncode != 0:
         return "error", 0
     try:
@@ -79,23 +96,23 @@ def probe_hardware(settings: Dict[str, Any]) -> Dict[str, Any]:
     }
     messages: List[str] = []
     uninstall_simulator_modules()
+    tonghui = uses_tonghui(settings)
+    model = "Tonghui TH1992" if tonghui else "Ossila"
     com_port = effective_com_port(settings)
-    if settings.get("auto_com_port") and com_port != str(settings.get("com_port") or ""):
+    if not tonghui and settings.get("auto_com_port") and com_port != str(settings.get("com_port") or ""):
         result["auto_com_port"] = com_port
 
     try:
-        import xtralien
-        with xtralien.Device(com_port) as smu:
-            try:
-                smu.smu1.set.voltage(0, response=0)
-                smu.smu2.set.voltage(0, response=0)
-            except Exception:
-                pass
-        result["smu"] = f"xtralien OK ({com_port})"
-    except Exception:
+        with open_smu(com_port, settings) as smu:
+            if not tonghui:
+                osr = float(smu.smu1.get.osr())
+                if not osr.is_integer() or not 0 <= osr <= 19:
+                    raise ValueError("Ossila не подтвердила OSR.")
+        result["smu"] = f"{model} OK ({com_port})"
+    except Exception as exc:
         result["level"] = "error"
         result["title"] = "SMU не отвечает"
-        result["smu"] = f"xtralien ERROR ({com_port})"
+        result["smu"] = f"{model} ({com_port}): {exc}"
 
     spectrometer_status, device_count = probe_spectrometer()
     if spectrometer_status == "ok":

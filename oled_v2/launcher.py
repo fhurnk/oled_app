@@ -1400,12 +1400,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Open the WebView2 shell briefly, then close it automatically.",
     )
+    parser.add_argument("--spectrometer-probe", action="store_true", help=argparse.SUPPRESS)
     return parser
 
 
 def main(argv: Optional[Iterable[str]] = None) -> int:
     args = build_parser().parse_args(list(argv) if argv is not None else None)
     try:
+        if args.spectrometer_probe:
+            from oled_app.hardware.probe import frozen_spectrometer_probe
+
+            return frozen_spectrometer_probe()
         if args.status:
             for line in status_lines():
                 console_write(line)

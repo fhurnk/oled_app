@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import tkinter as tk
 from tkinter import ttk
 from typing import Any, Dict, List, Optional, Tuple
@@ -22,11 +23,13 @@ class IVLProgressWindow:
         self.params = params
         self.current_cycle = 1
         self.points: List[Tuple[float, float, float, float, float]] = []
+        self.differential_points: list[tuple[float, Optional[float], Optional[float]]] = []
+        self.last_redraw_at = 0.0
         self.win = tk.Toplevel(parent)
         self.win.title(f"ВАЯХ: {pixel_id}")
         self.win.geometry("980x700")
         self.win.minsize(680, 460)
-        self.win.protocol("WM_DELETE_WINDOW", self.close)
+        self.win.protocol("WM_DELETE_WINDOW", self.request_stop)
 
         main = ttk.Frame(self.win, padding=10)
         main.pack(fill="both", expand=True)
@@ -39,6 +42,8 @@ class IVLProgressWindow:
         self.graph_mode = tk.StringVar(value=str(ui_settings.get("last_ivl_graph_mode", "raw") or "raw"))
         ttk.Radiobutton(controls, text="I / ФД", variable=self.graph_mode, value="raw", command=self._on_graph_mode_changed).pack(side="left", padx=(14, 0))
         ttk.Radiobutton(controls, text="J / L", variable=self.graph_mode, value="converted", command=self._on_graph_mode_changed).pack(side="left", padx=(8, 0))
+        ttk.Radiobutton(controls, text="dI/dV", variable=self.graph_mode, value="conductance", command=self._on_graph_mode_changed).pack(side="left", padx=(8, 0))
+        ttk.Radiobutton(controls, text="dV/dI", variable=self.graph_mode, value="resistance", command=self._on_graph_mode_changed).pack(side="left", padx=(8, 0))
         ttk.Label(
             controls,
             text=f"S={params.pixel_area_mm2:g} мм^2; k={params.luminance_cd_m2_per_uA:g} кд/м^2/мкА",
@@ -99,6 +104,7 @@ class IVLProgressWindow:
         if self.closed:
             return
         self.status_var.set(text)
+        self._redraw_plot()
         self._safe_update()
 
     def add_point(self, cycle_number: int, row: Dict[str, Any]) -> None:
@@ -109,6 +115,7 @@ class IVLProgressWindow:
         if cycle_number != self.current_cycle:
             self.current_cycle = cycle_number
             self.points = []
+            self.differential_points = []
             for item in self.tree.get_children():
                 self.tree.delete(item)
         v = float(row.get("Voltage OLED / LED measured (V)", row.get("Voltage set (V)", 0.0)) or 0.0)
@@ -119,7 +126,10 @@ class IVLProgressWindow:
         j = float(j) if j is not None else 0.0
         lum = float(lum) if lum is not None else 0.0
         self.points.append((v, i, pd, j, lum))
-        self.tree.insert(
+        midpoint = row.get("Differential voltage (V)")
+        self.differential_points.append((midpoint if midpoint is not None else v,
+                                         row.get("dI/dV (mS)"), row.get("dV/dI (Ohm)")))
+        inserted = self.tree.insert(
             "",
             "end",
             values=(
@@ -133,15 +143,18 @@ class IVLProgressWindow:
                 f"{lum:.4f}",
             ),
         )
-        children = self.tree.get_children()
-        if children:
-            self.tree.see(children[-1])
+        self.tree.see(inserted)
+        interval = row.get("Point interval (s)")
+        cadence = f" | Δt={interval:.3f} с" if interval is not None else ""
         self.status_var.set(
             f"Пиксель {self.pixel_id} | цикл {cycle_number} | точка {row.get('Point', '')} | "
-            f"V={v:.3f} В | I={i:.3f} мА | J={j:.3f} мА/см^2 | L={lum:.3f} кд/м^2"
+            f"V={v:.3f} В | I={i:.3f} мА | J={j:.3f} мА/см^2 | L={lum:.3f} кд/м^2{cadence}"
         )
-        self._redraw_plot()
+        if time.monotonic() - self.last_redraw_at >= 0.15:
+            self._redraw_plot()
         self._safe_update()
+        if self.stop_requested:
+            raise MeasurementStopped("Измерение остановлено пользователем")
 
     def _on_graph_mode_changed(self) -> None:
         parent = self.win.master
@@ -155,11 +168,18 @@ class IVLProgressWindow:
     def _redraw_plot(self) -> None:
         if self.closed:
             return
+        self.last_redraw_at = time.monotonic()
         canvas = self.canvas
         canvas.delete("all")
         width = int(canvas.winfo_width() or 860)
         height = int(canvas.winfo_height() or 280)
         left, top, right, bottom = 68, 18, width - 72, height - 38
+        if right <= left or bottom <= top:
+            return
+        mode = self.graph_mode.get()
+        if mode in {"conductance", "resistance"}:
+            self._draw_differential(mode, left, top, right, bottom)
+            return
         canvas.create_rectangle(left, top, right, bottom, outline="#A0A0A0")
         converted = self.graph_mode.get() == "converted"
         left_axis = "J OLED\nмА/см^2" if converted else "I OLED\nмА"
@@ -218,6 +238,42 @@ class IVLProgressWindow:
             canvas.create_line(*led_coords, fill="#0B61A4", width=2)
         if len(pd_coords) >= 4:
             canvas.create_line(*pd_coords, fill="#C43C30", width=2)
+
+    def _draw_differential(self, mode: str, left: int, top: int, right: int, bottom: int) -> None:
+        canvas = self.canvas
+        conductance = mode == "conductance"
+        label = "dI/dV, мСм" if conductance else "dV/dI, Ом"
+        index = 1 if conductance else 2
+        values = [point[index] for point in self.differential_points if point[index] is not None]
+        canvas.create_text((left + right) / 2, 8, text=label, font=("Segoe UI", 10, "bold"))
+        canvas.create_text((left + right) / 2, bottom + 31, text="Измеренное напряжение, В")
+        if not values:
+            canvas.create_text((left + right) / 2, (top + bottom) / 2, text="Ожидание двух измеренных точек")
+            return
+        low_x = min(0.0, min(point[0] for point in self.differential_points))
+        high_x = max(low_x + 0.001, max(point[0] for point in self.differential_points))
+        low_y, high_y = min(0.0, min(values)), max(0.0, max(values))
+        high_y = max(high_y, low_y + 1e-12)
+        for frac in (0, 0.25, 0.5, 0.75, 1):
+            x, y = left + frac * (right - left), bottom - frac * (bottom - top)
+            canvas.create_line(x, top, x, bottom, fill="#EEEEEE")
+            canvas.create_line(left, y, right, y, fill="#EEEEEE")
+            canvas.create_text(x, bottom + 12, text=f"{low_x + frac * (high_x - low_x):.3g}")
+            canvas.create_text(left - 8, y, text=f"{low_y + frac * (high_y - low_y):.3g}", anchor="e")
+        previous = None
+        for point in self.differential_points:
+            value = point[index]
+            if value is None:
+                previous = None
+                continue
+            x = left + (point[0] - low_x) / (high_x - low_x) * (right - left)
+            y = bottom - (value - low_y) / (high_y - low_y) * (bottom - top)
+            if previous is not None:
+                canvas.create_line(*previous, x, y, fill="#0B61A4", width=2)
+            canvas.create_oval(x - 2, y - 2, x + 2, y + 2, fill="#0B61A4", outline="")
+            previous = (x, y)
+        canvas.create_text(right, top + 10, text=f"Последнее: {self.differential_points[-1][index]:.4g}"
+                           if self.differential_points[-1][index] is not None else "Последнее: —", anchor="e")
 
     def _safe_update(self) -> None:
         if self.closed:

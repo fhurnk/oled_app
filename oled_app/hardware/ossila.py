@@ -5,10 +5,14 @@ from __future__ import annotations
 import time
 from typing import Callable, Optional
 
+from .tonghui import TonghuiTH1992
+
 
 def safe_shutdown_smu(smu) -> bool:
     """Try to bring both SMU channels to a safe state on the current connection."""
 
+    if isinstance(smu, TonghuiTH1992):
+        return smu.shutdown()
     smu1_zero = False
     smu2_zero = False
     smu1_disabled = False
@@ -57,6 +61,8 @@ def shutdown_smu_with_reconnect(
     except Exception:
         pass
 
+    if device_factory is None and isinstance(smu, TonghuiTH1992):
+        device_factory = TonghuiTH1992
     if device_factory is None:
         import xtralien
 

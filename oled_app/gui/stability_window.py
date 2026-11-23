@@ -9,6 +9,7 @@ from tkinter import messagebox, simpledialog, ttk
 from typing import Any, Dict, Optional
 
 from oled_app.hardware import effective_com_port
+from oled_app.hardware.smu import uses_tonghui
 from oled_app.measurements.stability import (
     StabilityParams,
     StabilitySetpointController,
@@ -74,8 +75,9 @@ def open_stability_window(
             row=0, column=column, sticky="w", padx=(0, 18)
         )
 
+    tonghui = uses_tonghui(app.app_settings)
     fields = [
-        ("COM port", str(app.app_settings.get("com_port", "COM3"))),
+        ("COM port", app.app_settings["tonghui"]["address"] if tonghui else str(app.app_settings.get("com_port", "COM3"))),
         ("Current setpoint, mA", str(saved.get("current_setpoint_mA", "3.5"))),
         ("Voltage setpoint, V", str(saved.get("voltage_setpoint_V", "3.5"))),
         ("Voltage limit, V", str(saved.get("voltage_limit_V", "5"))),
@@ -87,11 +89,13 @@ def open_stability_window(
     vars_: Dict[str, tk.StringVar] = {}
     field_widgets: Dict[str, tuple[ttk.Label, ttk.Entry]] = {}
     for row_idx, (label, default) in enumerate(fields, start=2):
-        label_widget = ttk.Label(frame, text=label + ":")
+        connection = tonghui and label == "COM port"
+        caption = "TH1992" if connection else label
+        label_widget = ttk.Label(frame, text=caption + ":")
         label_widget.grid(row=row_idx, column=0, sticky="e", pady=3, padx=(0, 8))
         var = tk.StringVar(value=default)
         vars_[label] = var
-        entry = ttk.Entry(frame, textvariable=var, width=18)
+        entry = ttk.Entry(frame, textvariable=var, width=22, state="readonly" if connection else "normal")
         entry.grid(row=row_idx, column=1, sticky="w", pady=3)
         field_widgets[label] = (label_widget, entry)
 

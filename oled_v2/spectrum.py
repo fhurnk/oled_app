@@ -1,4 +1,4 @@
-"""Backend-owned single-pixel spectrum sessions for the v2 simulator."""
+"""Backend-owned single-pixel and queued spectrum sessions."""
 
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from uuid import uuid4
 
 import numpy as np
 
-from oled_app.constants import HARDWARE_MODE_SIM
 from oled_app.measurements.spectrum import (
     SpectrumMeasurementController,
     SpectrumMeasurementStopped,
@@ -24,6 +23,7 @@ from oled_app.series.paths import ensure_measurement_folder
 from oled_app.settings import load_app_settings
 
 from .logging_setup import log_directory
+from .measurement_hardware import configure_run, hardware_label, hardware_settings
 from .poc import utc_now
 
 
@@ -133,7 +133,8 @@ def validate_params(payload: Dict[str, Any]) -> SpectrumParams:
 
 
 class SpectrumController:
-    def __init__(self, output_root: Optional[Path] = None, series_service=None):
+    def __init__(self, output_root: Optional[Path] = None, series_service=None, *, allow_real=False):
+        self.allow_real = allow_real
         self.output_root = Path(output_root) if output_root else log_directory().parent / "simulator_spectrum"
         self.series_service = series_service
         self._lock = threading.RLock()
@@ -202,8 +203,10 @@ class SpectrumController:
                 effective, load_app_settings(), use_opening,
             )
         points = int(round((effective.voltage_end - effective.voltage_start) / effective.voltage_step)) + 1
+        settings = hardware_settings(self.allow_real)
+        instrument = hardware_label(settings)
         return {
-            "mode": "simulator",
+            "mode": settings["hardware_mode"],
             "params": public_params(params),
             "target": {key: target[key] for key in ("series_path", "pixel_id")} if target else None,
             "queue": self._queue_public(queue) if queue else None,
@@ -212,9 +215,9 @@ class SpectrumController:
             "point_count": points,
             "output_root": (target or queue or {}).get("series_path", str(self.output_root)),
             "note": (
-                f"Эмулятор: очередь из {len(queue['targets'])} пикселей будет записана в журнал серии."
-                if queue else "Эмулятор: результат будет записан в журнал выбранной серии."
-                if target else "Эмулятор SIM_SPECTRUM: результат хранится отдельно от серий."
+                f"{instrument}. Очередь из {len(queue['targets'])} пикселей будет записана в журнал серии."
+                if queue else f"{instrument}. Результат будет записан в журнал выбранной серии."
+                if target else f"{instrument}. Результат хранится отдельно от серий."
             ),
         }
 
@@ -246,6 +249,7 @@ class SpectrumController:
 
     def start(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         params, target, queue, use_opening = self._prepare(payload)
+        settings = hardware_settings(self.allow_real)
         with self._lock:
             if self._state["active"]:
                 raise RuntimeError("Спектральное измерение уже выполняется.")
@@ -253,10 +257,10 @@ class SpectrumController:
             self._decision_ready.clear()
             self._decision_value = None
             run_id = uuid4().hex
-            pixel_id = target["pixel_id"] if target else queue["targets"][0]["pixel_id"] if queue else "SIM_SPECTRUM"
+            pixel_id = target["pixel_id"] if target else queue["targets"][0]["pixel_id"] if queue else None
             self._state = {
                 "status": "running", "active": True, "error": None, "run_id": run_id,
-                "started_at": utc_now(), "finished_at": None, "pixel_id": pixel_id,
+                "started_at": utc_now(), "finished_at": None, "pixel_id": pixel_id, "instrument": hardware_label(settings),
                 "target": {key: target[key] for key in ("series_path", "pixel_id")} if target else None,
                 "use_opening_voltage": use_opening, "params": public_params(params),
                 "points": [], "point_count": 0, "latest_spectrum": None,
@@ -266,7 +270,7 @@ class SpectrumController:
                 "queue": self._queue_state(queue) if queue else None,
             }
             self._thread = threading.Thread(
-                target=self._run, args=(params, target, queue, run_id), daemon=True,
+                target=self._run, args=(params, target, queue, run_id, settings), daemon=True,
                 name="oled-v2-spectrum",
             )
             self._thread.start()
@@ -367,14 +371,15 @@ class SpectrumController:
             raise SpectrumMeasurementStopped()
         return self._decision_value
 
-    def _run(self, params: SpectrumParams, target, queue, run_id: str) -> None:
+    def _run(self, params: SpectrumParams, target, queue, run_id: str, settings) -> None:
         terminal = "failed"
         try:
             private = self.output_root / run_id
             private.mkdir(parents=True, exist_ok=False)
-            settings = deepcopy(load_app_settings())
-            settings["hardware_mode"] = HARDWARE_MODE_SIM
-            settings["simulator_config_path"] = str(private / "simulator_config.json")
+            standalone_id = configure_run(settings, private, params, self._log, "SPECTRUM")
+            if not target and not queue:
+                with self._lock:
+                    self._state["pixel_id"] = standalone_id
             if queue:
                 self._run_queue(params, queue, settings, private, run_id)
             else:
@@ -503,7 +508,7 @@ class SpectrumController:
         self, params, target, settings, private, run_id,
         interactive_rejection: bool,
     ) -> Dict[str, Any]:
-        pixel_id = target["pixel_id"] if target else "SIM_SPECTRUM"
+        pixel_id = target["pixel_id"] if target else self._state["pixel_id"]
         folder = (
             ensure_measurement_folder(
                 Path(target["series_path"]), "SPECTRUM", pixel_id, target["pixel_row"]
@@ -548,6 +553,8 @@ class SpectrumController:
                     discard_spectrum_artifacts(raw_result.get("raw_files", []), self._log)
                     raw_result["raw_files"] = []
         public_result = {
+            "hardware_mode": settings["hardware_mode"],
+            "instrument": hardware_label(settings),
             "file": str(raw_result["file"]) if raw_result.get("file") else None,
             "raw_files": [str(path) for path in raw_result.get("raw_files", [])],
             "status": raw_result.get("status"),

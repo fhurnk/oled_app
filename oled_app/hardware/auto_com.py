@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from oled_app.constants import HARDWARE_MODE_REAL
 from oled_app.hardware.simulator import uninstall_simulator_modules
+from oled_app.hardware.smu import uses_tonghui
 
 
 def list_serial_ports() -> List[Any]:
@@ -46,11 +47,9 @@ def find_ossila_com_port(log: Optional[Callable[[str], None]] = None) -> Optiona
             continue
         try:
             with xtralien.Device(device) as smu:
-                try:
-                    smu.smu1.set.voltage(0, response=0)
-                    smu.smu2.set.voltage(0, response=0)
-                except Exception:
-                    pass
+                osr = float(smu.smu1.get.osr())
+                if not osr.is_integer() or not 0 <= osr <= 19:
+                    raise ValueError("Ossila не подтвердила OSR.")
             if log:
                 log(f"Авто-COM Ossila: найден {device}")
             return device
@@ -61,6 +60,8 @@ def find_ossila_com_port(log: Optional[Callable[[str], None]] = None) -> Optiona
 
 
 def effective_com_port(settings: Dict[str, Any], log: Optional[Callable[[str], None]] = None) -> str:
+    if uses_tonghui(settings):
+        return str(settings.get("tonghui", {}).get("address") or "").strip()
     if settings.get("hardware_mode") == HARDWARE_MODE_REAL and bool(settings.get("auto_com_port", False)):
         found = find_ossila_com_port(log)
         if found:

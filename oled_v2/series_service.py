@@ -343,15 +343,15 @@ class SeriesService:
             }
 
     def record_ivl(self, target, params, result) -> None:
-        """Serialize a simulator result with all other journal readers/writers."""
+        """Serialize an IVL result with all other journal readers/writers."""
         with self._lock:
             manager = self._require_active_locked()
             if str(manager.series_folder.resolve()) != target["series_path"]:
                 raise SeriesConflictError("Серия изменилась; результат сохранён без записи в журнал.")
             manager.journal.update_after_measurement(
                 "IVL", target["pixel_id"], result["status"], Path(result["file"]),
-                {**params.as_dict(), "hardware_mode": "simulator", "v2_run_id": result["run_id"]},
-                notes="ЭМУЛЯТОР v2. " + result["ivl_diagnosis"],
+                {**params.as_dict(), **self._measurement_metadata(result)},
+                notes=f"{self._measurement_instrument(result)}. {result['ivl_diagnosis']}",
                 opening_voltage=result["opening_voltage"],
                 max_current_mA=result["max_current_mA"], max_photo_uA=result["max_photo_uA"],
             )
@@ -474,7 +474,7 @@ class SeriesService:
             } for _priority, _index, row in sorted(candidates)]
 
     def record_spectrum(self, target, params, result) -> None:
-        """Write one simulator spectrum outcome to the compatible series journal."""
+        """Write one spectrum outcome to the compatible series journal."""
         with self._lock:
             manager = self._require_active_locked()
             if str(manager.series_folder.resolve()) != target["series_path"]:
@@ -484,11 +484,11 @@ class SeriesService:
                 target["pixel_id"],
                 result["status"],
                 Path(result["file"]) if result.get("file") else None,
-                {**params.as_dict(), "hardware_mode": "simulator", "v2_run_id": result["run_id"]},
+                {**params.as_dict(), **self._measurement_metadata(result)},
                 notes=(
-                    "ЭМУЛЯТОР v2. Диагностический спектр сохранён после электрического ограничения."
+                    f"{self._measurement_instrument(result)}. Диагностический спектр сохранён после электрического ограничения."
                     if result.get("discarded") and result.get("file")
-                    else "ЭМУЛЯТОР v2."
+                    else f"{self._measurement_instrument(result)}."
                 ),
                 spectrum_peak_count=result.get("spectrum_peak_count"),
                 spectrum_peaks_nm=result.get("spectrum_peaks_nm", ""),
@@ -530,12 +530,12 @@ class SeriesService:
         return context
 
     def record_stability(self, target, params, result) -> None:
-        """Write one simulator stability result to the compatible series journal."""
+        """Write one stability result to the compatible series journal."""
         with self._lock:
             manager = self._require_active_locked()
             if str(manager.series_folder.resolve()) != target["series_path"]:
                 raise SeriesConflictError("Серия изменилась; результат сохранён без записи в журнал.")
-            notes = "ЭМУЛЯТОР v2."
+            notes = f"{self._measurement_instrument(result)}."
             if result.get("stopped_by_user"):
                 notes += " Остановлено пользователем."
             manager.journal.update_after_measurement(
@@ -546,11 +546,19 @@ class SeriesService:
                 {
                     **params.as_dict(),
                     "final_setpoint": result.get("final_setpoint"),
-                    "hardware_mode": "simulator",
-                    "v2_run_id": result["run_id"],
+                    **self._measurement_metadata(result),
                 },
                 notes=notes,
             )
+
+    @staticmethod
+    def _measurement_instrument(result) -> str:
+        return result["instrument"] if result.get("hardware_mode") == "real" else "ЭМУЛЯТОР v2"
+
+    @staticmethod
+    def _measurement_metadata(result) -> Dict[str, Any]:
+        return {"hardware_mode": result.get("hardware_mode", "simulator"),
+                "smu_model": result.get("instrument"), "v2_run_id": result["run_id"]}
 
     def camera_target(self, target: Dict[str, Any], station: Any) -> Dict[str, Any]:
         """Resolve one active-series pixel for a camera station without writes."""

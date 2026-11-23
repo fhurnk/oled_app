@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +10,9 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
-from oled_app.hardware import prepare_hardware_environment, safe_shutdown_smu
+from oled_app.hardware import prepare_hardware_environment, safe_shutdown_smu, shutdown_smu_with_reconnect
+from oled_app.hardware.smu import current_limit_reached as at_current_limit
+from oled_app.hardware.smu import measure_pair, open_smu, start_voltage_measurement
 from oled_app.measurements.raw_io import RawCsvWriter, cleanup_raw_files, raw_csv_path
 from oled_app.processing.ivl_results import (
     IVL_RAW_HEADERS,
@@ -138,6 +141,20 @@ def describe_ivl_first_measurement(cycles: List[Dict[str, Any]]) -> str:
     return describe_ivl_result(cycles)
 
 
+def ivl_differential(previous, voltage_V: float, current_mA: float):
+    """Return midpoint voltage, differential conductance (mS) and resistance (Ω)."""
+    if previous is None:
+        return None, None, None
+    old_v, old_i = previous
+    dv = voltage_V - old_v
+    di = current_mA - old_i
+    if not all(map(math.isfinite, (dv, di))) or abs(dv) <= 1e-6:
+        return None, None, None
+    conductance = di / dv
+    resistance = 1000 / conductance if abs(di) > 1e-9 else None
+    return (old_v + voltage_V) / 2, conductance, resistance
+
+
 def run_ivl_cycle(
     smu,
     pixel_id: str,
@@ -147,19 +164,13 @@ def run_ivl_cycle(
     progress_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None,
     raw_writer: Optional[RawCsvWriter] = None,
     measurement_started_monotonic: Optional[float] = None,
+    app_settings: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     log(f"\nВАЯХ {pixel_id}, цикл {cycle_number}: до {params.sweep_end:.3f} В, лимит {params.current_limit_mA:.3f} мА")
 
-    smu.smu1.set.enabled(True, response=0)
-    smu.smu2.set.enabled(True, response=0)
-    try:
-        smu.smu2.set.range(params.photodiode_range, response=0)
-    except Exception:
-        pass
-
-    time.sleep(0.1)
-    smu.smu1.set.voltage(0, response=0)
-    smu.smu2.set.voltage(params.photodiode_bias_V, response=0)
+    if not math.isfinite(params.sweep_time_per_point) or params.sweep_time_per_point < 0:
+        raise ValueError("Выдержка после установки напряжения должна быть неотрицательной.")
+    start_voltage_measurement(smu, params, app_settings, log)
     time.sleep(0.2)
 
     data: List[Dict[str, Any]] = []
@@ -174,13 +185,20 @@ def run_ivl_cycle(
     )
     voltage_values = np.round(voltage_values, 6)
 
+    previous = None
+    last_sample_at = None
+    first_sample_at = None
+    log(f"  Выдержка перед считыванием: {params.sweep_time_per_point:g} с.")
     for idx, set_v in enumerate(voltage_values, start=1):
         smu.smu1.set.voltage(float(set_v), response=0)
-        smu.smu2.set.voltage(params.photodiode_bias_V, response=0)
         time.sleep(params.sweep_time_per_point)
 
-        voltage_led, current_led = smu.smu1.measure()[0]
-        voltage_pd, current_pd = smu.smu2.measure()[0]
+        (voltage_led, current_led), (voltage_pd, current_pd) = measure_pair(smu)
+        sample_at = time.perf_counter()
+        if first_sample_at is None:
+            first_sample_at = sample_at
+        interval_s = sample_at - last_sample_at if last_sample_at is not None else None
+        last_sample_at = sample_at
         current_led_mA = current_led * 1000.0
         current_pd_uA = -current_pd * 1_000_000.0
         date_time = now_str()
@@ -190,6 +208,13 @@ def run_ivl_cycle(
             else 0.0
         )
 
+        limit_hit = at_current_limit(smu, current_led_mA, params.current_limit_mA)
+        if limit_hit:
+            smu.smu1.set.voltage(0, response=0)
+        midpoint, conductance, resistance = ivl_differential(
+            previous if not limit_hit else None, voltage_led, current_led_mA
+        )
+        previous = voltage_led, current_led_mA
         point_row = {
             "Point": idx,
             "Voltage set (V)": float(set_v),
@@ -205,6 +230,10 @@ def run_ivl_cycle(
                 params.luminance_calibration_model,
             ),
             "Measurement time (s)": float(measurement_elapsed_s),
+            "Point interval (s)": interval_s,
+            "Differential voltage (V)": midpoint,
+            "dI/dV (mS)": conductance,
+            "dV/dI (Ohm)": resistance,
         }
         if raw_writer is not None:
             raw_writer.writerow(
@@ -220,31 +249,31 @@ def run_ivl_cycle(
                     "current_photodiode_A": float(current_pd),
                     "current_led_mA": float(current_led_mA),
                     "current_photodiode_uA": float(current_pd_uA),
+                    "point_interval_s": interval_s,
+                    "differential_voltage_V": midpoint,
+                    "dI_dV_mS": conductance,
+                    "dV_dI_ohm": resistance,
                 }
             )
         data.append(point_row)
         if progress_callback is not None:
-            try:
-                progress_callback(cycle_number, point_row)
-            except MeasurementStopped:
-                safe_shutdown_smu(smu)
-                raise
+            progress_callback(cycle_number, point_row)
 
         if idx == 1 or idx % 25 == 0:
             log(f"  {idx}/{len(voltage_values)}: V={voltage_led:.3f} В, I={current_led_mA:.3f} мА, PD={current_pd_uA:.3f} мкА")
 
-        if current_led_mA >= params.current_limit_mA:
+        if limit_hit:
             current_limit_reached = True
             current_limit_elapsed_s = float(measurement_elapsed_s)
             current_limit_point = idx
-            log(f"  Аварийный стоп: ток {current_led_mA:.3f} мА >= {params.current_limit_mA:.3f} мА")
-            try:
-                smu.smu1.set.voltage(0, response=0)
-            except Exception:
-                pass
+            log(f"  Аварийный стоп: ток {current_led_mA:.3f} мА, предел {params.current_limit_mA:.3f} мА.")
             break
 
-    safe_shutdown_smu(smu)
+    if not safe_shutdown_smu(smu):
+        raise RuntimeError("Не удалось подтвердить выключение SMU после цикла ВАЯХ.")
+    if len(data) > 1:
+        mean_interval = (last_sample_at - first_sample_at) / (len(data) - 1)
+        log(f"  Фактический средний интервал: {mean_interval:.4f} с/точку.")
 
     max_photo = max([row["Photodiode current (uA)"] for row in data], default=0.0)
     max_current = max([row["Current OLED / LED (mA)"] for row in data], default=0.0)
@@ -291,7 +320,6 @@ def run_ivl_measurement(
     measurement_started_monotonic: Optional[float] = None,
 ) -> Dict[str, Any]:
     prepare_hardware_environment(pixel_id, app_settings, log)
-    import xtralien
 
     measurement_timestamp = timestamp_for_file()
     file_stem = f"IVL_{safe_filename(pixel_id)}_{measurement_timestamp}"
@@ -304,19 +332,25 @@ def run_ivl_measurement(
     cycles_to_run = max(1, int(params.num_cycles))
     burned_confirmations_left = max(0, int(params.burned_confirmation_cycles))
     with RawCsvWriter(raw_file, IVL_RAW_HEADERS) as raw_writer:
-        with xtralien.Device(params.com_port) as smu:
+        with open_smu(params.com_port, app_settings) as smu:
             cycle = 1
             while cycle <= cycles_to_run:
-                cycle_result = run_ivl_cycle(
-                    smu,
-                    pixel_id,
-                    cycle,
-                    params,
-                    log,
-                    progress_callback=progress_callback,
-                    raw_writer=raw_writer,
-                    measurement_started_monotonic=measurement_started_monotonic,
-                )
+                try:
+                    cycle_result = run_ivl_cycle(
+                        smu,
+                        pixel_id,
+                        cycle,
+                        params,
+                        log,
+                        progress_callback=progress_callback,
+                        raw_writer=raw_writer,
+                        measurement_started_monotonic=measurement_started_monotonic,
+                        app_settings=app_settings,
+                    )
+                except BaseException:
+                    if not shutdown_smu_with_reconnect(smu, params.com_port, log=log):
+                        raise RuntimeError("Не удалось подтвердить выключение SMU при остановке ВАЯХ.")
+                    raise
                 cycles.append(cycle_result)
                 if cycle_result["status"] == "BURNED" and burned_confirmations_left > 0:
                     burned_confirmations_left -= 1

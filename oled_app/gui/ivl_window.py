@@ -92,7 +92,8 @@ def open_ivl_window(
     ]
     vars_: Dict[str, tk.StringVar] = {}
     for row_idx, (label, default) in enumerate(fields, start=field_start_row):
-        ttk.Label(frame, text=label + ":").grid(row=row_idx, column=0, sticky="e", pady=3, padx=(0, 8))
+        caption = "Выдержка перед считыванием, с" if label == "Time per point, s" else label
+        ttk.Label(frame, text=caption + ":").grid(row=row_idx, column=0, sticky="e", pady=3, padx=(0, 8))
         var = tk.StringVar(value=default)
         vars_[label] = var
         ttk.Entry(frame, textvariable=var, width=18).grid(row=row_idx, column=1, sticky="w", pady=3)

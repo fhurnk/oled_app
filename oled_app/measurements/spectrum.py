@@ -10,7 +10,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
-from oled_app.hardware import prepare_hardware_environment, safe_shutdown_smu
+from oled_app.hardware import prepare_hardware_environment, shutdown_smu_with_reconnect
+from oled_app.hardware.smu import current_limit_reached, measure_pair, open_smu, start_voltage_measurement
 from oled_app.measurements.raw_io import RawCsvWriter, cleanup_raw_files, raw_csv_path
 from oled_app.processing.spectrum_results import (
     SPECTRUM_SPECTRA_RAW_HEADERS,
@@ -544,7 +545,6 @@ def run_spectrum_measurement(
     file_suffix: str = "",
 ) -> Dict[str, Any]:
     prepare_hardware_environment(pixel_id, app_settings, log)
-    import xtralien
 
     helper = SpectrumHelper(params, log)
     control = control or SpectrumMeasurementController()
@@ -573,16 +573,9 @@ def run_spectrum_measurement(
 
     with RawCsvWriter(summary_raw_file, SPECTRUM_SUMMARY_RAW_HEADERS) as summary_writer:
         with RawCsvWriter(spectra_raw_file, SPECTRUM_SPECTRA_RAW_HEADERS) as spectra_writer:
-            with xtralien.Device(params.com_port) as smu:
+            with open_smu(params.com_port, app_settings) as smu:
                 try:
-                    smu.smu1.set.enabled(True, response=0)
-                    smu.smu2.set.enabled(True, response=0)
-                    try:
-                        smu.smu2.set.range(params.photodiode_range, response=0)
-                    except Exception:
-                        pass
-                    smu.smu1.set.voltage(0, response=0)
-                    smu.smu2.set.voltage(params.photodiode_bias_V, response=0)
+                    start_voltage_measurement(smu, params, app_settings, log)
                     time.sleep(0.3)
 
                     for idx, voltage in enumerate(voltage_array, start=1):
@@ -593,11 +586,9 @@ def run_spectrum_measurement(
                             break
                         log(f"\nСпектр {pixel_id}: точка {idx}/{len(voltage_array)}, V={voltage:.3f} В")
                         smu.smu1.set.voltage(float(voltage), response=0)
-                        smu.smu2.set.voltage(params.photodiode_bias_V, response=0)
                         time.sleep(params.settle_time_voltage_s)
 
-                        v_led, i_led = smu.smu1.measure()[0]
-                        v_pd, i_pd = smu.smu2.measure()[0]
+                        (v_led, i_led), (v_pd, i_pd) = measure_pair(smu)
                         i_led_mA = i_led * 1000.0
                         i_pd_uA = -i_pd * 1_000_000.0
                         j_led = current_density_mA_cm2(i_led_mA, params.pixel_area_mm2)
@@ -645,15 +636,20 @@ def run_spectrum_measurement(
                                 }
                             )
 
+                        def point_electrical_status(current_mA: float) -> Optional[str]:
+                            status = spectrum_electrical_status(
+                                current_mA, params.current_limit_mA, burnout_threshold, no_contact_threshold
+                            )
+                            if status == "CURRENT_LIMIT":
+                                return status
+                            if current_limit_reached(smu, current_mA, params.current_limit_mA):
+                                return "MEASUREMENT_LIMIT"
+                            return status
+
                         def check_electrical_safety() -> None:
                             _voltage_measured, current_measured = smu.smu1.measure()[0]
                             current_measured_mA = float(current_measured) * 1000.0
-                            electrical_status = spectrum_electrical_status(
-                                current_measured_mA,
-                                params.current_limit_mA,
-                                burnout_threshold,
-                                no_contact_threshold,
-                            )
+                            electrical_status = point_electrical_status(current_measured_mA)
                             if electrical_status == "CURRENT_LIMIT":
                                 raise SpectrumPixelRejected(
                                     electrical_status,
@@ -676,12 +672,7 @@ def run_spectrum_measurement(
                                     current_measured_mA,
                                 )
 
-                        initial_electrical_status = spectrum_electrical_status(
-                            i_led_mA,
-                            params.current_limit_mA,
-                            burnout_threshold,
-                            no_contact_threshold,
-                        )
+                        initial_electrical_status = point_electrical_status(i_led_mA)
                         if initial_electrical_status is not None:
                             write_rejected_summary(
                                 initial_electrical_status,
@@ -876,7 +867,9 @@ def run_spectrum_measurement(
                             f"raw peak={raw_peak_int:.0f} @ {raw_peak_wl:.1f} нм, {status}"
                         )
                 finally:
-                    safe_shutdown_confirmed = safe_shutdown_smu(smu)
+                    safe_shutdown_confirmed = shutdown_smu_with_reconnect(smu, params.com_port, log=log)
+    if not safe_shutdown_confirmed:
+        raise RuntimeError("Не удалось подтвердить выключение SMU после съёмки спектра.")
 
     if rejected_pixel:
         log(

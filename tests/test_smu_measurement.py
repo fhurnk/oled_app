@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+from collections import deque
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from oled_app.hardware.auto_com import effective_com_port
+from oled_app.hardware.smu import open_smu
+from oled_app.measurements.ivl import IVLParams, ivl_differential, run_ivl_cycle
+from oled_app.settings import DEFAULT_APP_SETTINGS
+from oled_v2.ivl import IvlController
+
+
+class TonghuiSerial:
+    """Represent the per-channel values and point responses documented by the SMU."""
+
+    def __init__(self, identity="Tonghui,TH1992,123,1.0"):
+        self.identity = identity
+        self.commands = []
+        self.replies = deque()
+        self.values = {":OUTP1:STAT": "0", ":OUTP2:STAT": "0", ":SOUR1:VOLT": "0"}
+        self.invalid_measurement = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def reset_input_buffer(self):
+        self.replies.clear()
+
+    def write(self, data):
+        for command in data.decode("ascii").strip().split(";"):
+            self.commands.append(command)
+            if command == "*IDN?":
+                reply = self.identity
+            elif command == ":MEAS? (@1,2)":
+                voltage = float(self.values[":SOUR1:VOLT"])
+                reply = "9.91e37,0,-5,-1e-6" if self.invalid_measurement else f"{voltage},{voltage / 1000},-5,-1e-6"
+            elif command.endswith("?"):
+                key = command[:-1].removesuffix(":FUNC:ON") + ":FUNC" if command.endswith(":FUNC:ON?") else command[:-1]
+                reply = self.values[key]
+            else:
+                key, value = command.split()
+                self.values[key] = value
+                continue
+            self.replies.append((reply + "\n").encode("ascii"))
+        return len(data)
+
+    def readline(self, _limit):
+        return self.replies.popleft() if self.replies else b""
+
+
+def th_settings():
+    settings = deepcopy(DEFAULT_APP_SETTINGS)
+    settings.update(hardware_mode="real", smu_model="Tonghui TH1992", auto_com_port=True)
+    settings["tonghui"]["address"] = "COM12"
+    return settings
+
+
+class TestSmuMeasurement(unittest.TestCase):
+    def test_differential_is_signed_and_handles_duplicate_values(self):
+        self.assertEqual(ivl_differential((0, 0), 1, 0.5), (0.5, 0.5, 2000))
+        self.assertEqual(ivl_differential((0, 0), 1, -0.5), (0.5, -0.5, -2000))
+        self.assertEqual(ivl_differential((0, 0), 0, 1), (None, None, None))
+        self.assertEqual(ivl_differential((0, 0), 1, 0), (0.5, 0, None))
+
+    def test_tonghui_v2_real_run_pairs_channels_and_shuts_down(self):
+        instrument = TonghuiSerial()
+        settings = th_settings()
+        with TemporaryDirectory() as folder, patch("serial.Serial", return_value=instrument), patch(
+            "oled_v2.measurement_hardware.load_app_settings", return_value=settings
+        ):
+            self.assertEqual(effective_com_port(settings), "COM12")
+            controller = IvlController(Path(folder), allow_real=True)
+            payload = {"sweep_end": 0.3, "sweep_increment": 0.1, "sweep_time_per_point": 0}
+            try:
+                self.assertEqual(controller.preflight(payload)["mode"], "real")
+                controller.start(payload)
+                deadline = time.monotonic() + 5
+                while controller.snapshot()["active"] and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                state = controller.snapshot()
+                self.assertEqual(state["status"], "completed", state.get("error"))
+                self.assertTrue(state["safe_shutdown_confirmed"])
+                self.assertAlmostEqual(state["points"][1]["resistance_ohm"], 1000)
+                self.assertEqual(state["points"][1]["photodiode_uA"], 1)
+                self.assertGreater(state["points"][1]["point_interval_s"], 0)
+                self.assertIn(":SENS1:CURR:PROT 0.01", instrument.commands)
+                self.assertIn(":SENS2:CURR:PROT 0.0001", instrument.commands)
+                self.assertLess(instrument.commands.index(":SENS2:REM OFF"), instrument.commands.index(":OUTP1:STAT ON"))
+                self.assertEqual(instrument.values[":OUTP1:STAT"], "OFF")
+                self.assertEqual(instrument.values[":OUTP2:STAT"], "OFF")
+                with open(state["raw_file"], encoding="utf-8") as raw:
+                    self.assertIn("dV_dI_ohm", raw.readline())
+            finally:
+                controller.shutdown()
+
+    def test_wrong_identity_and_overload_are_rejected(self):
+        settings = th_settings()
+        instrument = TonghuiSerial("other instrument")
+        with patch("serial.Serial", return_value=instrument):
+            with self.assertRaisesRegex(RuntimeError, "TH1992"):
+                open_smu("COM12", settings)
+        self.assertEqual(instrument.commands, ["*IDN?"])
+        instrument = TonghuiSerial()
+        instrument.invalid_measurement = True
+        with patch("serial.Serial", return_value=instrument), open_smu("COM12", settings) as smu:
+            with self.assertRaisesRegex(ValueError, "перегрузку"):
+                smu.measure_pair()
+
+    def test_ossila_osr_and_settle_time_both_change_point_cadence(self):
+        def acquire(osr, dwell):
+            elapsed = 0.0
+            smu = Mock(smu1=Mock(), smu2=Mock())
+            voltage = 0.0
+
+            def advance(seconds):
+                nonlocal elapsed
+                elapsed += seconds
+
+            def set_voltage(value, **_kwargs):
+                nonlocal voltage
+                voltage = value
+
+            def measure():
+                advance(0.002 * osr)
+                return [(voltage, voltage / 1000)]
+
+            smu.smu1.set.voltage.side_effect = set_voltage
+            for channel in (smu.smu1, smu.smu2):
+                channel.measure.side_effect = measure
+                channel.get.osr.return_value = osr
+            with patch("time.sleep", side_effect=advance), patch("time.perf_counter", side_effect=lambda: elapsed):
+                cycle = run_ivl_cycle(
+                    smu, "dummy", 1, IVLParams(sweep_end=0.2, sweep_increment=0.1,
+                                                sweep_time_per_point=dwell), lambda _msg: None,
+                    app_settings={"hardware_mode": "real", "ossila_osr": osr},
+                )
+            for channel in (smu.smu1, smu.smu2):
+                channel.set.osr.assert_called_once_with(osr, response=0)
+                channel.get.osr.assert_called_once()
+            return cycle["data"][1]["Point interval (s)"]
+
+        self.assertAlmostEqual(acquire(2, 0.01), 0.018)
+        self.assertAlmostEqual(acquire(8, 0.01), 0.042)
+        self.assertAlmostEqual(acquire(2, 0.04), 0.048)

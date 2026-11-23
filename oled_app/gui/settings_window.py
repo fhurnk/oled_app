@@ -16,7 +16,10 @@ from oled_app.constants import (
     RAW_DATA_POLICY_KEEP_SEPARATE,
     SCRIPT_DIR,
     SIM_CONFIG_FILE,
+    SMU_OSSILA,
+    SMU_TONGHUI,
 )
+from oled_app.hardware.tonghui import validate_connection
 from oled_app.settings import DEFAULT_APP_SETTINGS, ensure_default_sim_config, load_app_settings, save_app_settings
 from oled_app.utils import parse_float, parse_int
 
@@ -36,6 +39,7 @@ def open_settings_window(app) -> None:
     notebook.pack(fill="both", expand=True)
 
     general = scrollable_notebook_tab(notebook, "Общие")
+    smu_tab = scrollable_notebook_tab(notebook, "Источник-измеритель")
     sim_tab = scrollable_notebook_tab(notebook, "Эмулятор")
     camera_tab = scrollable_notebook_tab(notebook, "Камера")
     ivl_tab = scrollable_notebook_tab(notebook, "ВАЯХ доп.")
@@ -46,6 +50,12 @@ def open_settings_window(app) -> None:
     mode_var = tk.StringVar(value=str(app.app_settings.get("hardware_mode", HARDWARE_MODE_SIM)))
     com_var = tk.StringVar(value=str(app.app_settings.get("com_port", "COM3")))
     auto_com_var = tk.BooleanVar(value=bool(app.app_settings.get("auto_com_port", False)))
+    smu_model = tk.StringVar(value=app.app_settings["smu_model"])
+    ossila_osr = tk.StringVar(value=str(app.app_settings["ossila_osr"]))
+    tonghui = app.app_settings["tonghui"]
+    tonghui_address = tk.StringVar(value=tonghui["address"])
+    tonghui_nplc = tk.StringVar(value=str(tonghui["nplc"]))
+    tonghui_pd_limit = tk.StringVar(value=str(tonghui["photodiode_limit_uA"]))
     units = app.app_settings.get("measurement_units", DEFAULT_APP_SETTINGS["measurement_units"])
     pixel_area_var = tk.StringVar(value=str(units.get("pixel_area_mm2", 1.0)))
     luminance_red_var = tk.StringVar(value=str(units.get("luminance_red_cd_m2_per_uA", units.get("luminance_cd_m2_per_uA", 1.0))))
@@ -78,8 +88,17 @@ def open_settings_window(app) -> None:
         state="readonly",
         width=18,
     ).grid(row=1, column=1, sticky="w", pady=4)
-    add_settings_entry(general, 2, "COM port по умолчанию", com_var)
-    ttk.Checkbutton(general, text="Автонастройка COM порта Ossila", variable=auto_com_var).grid(row=3, column=1, sticky="w", pady=3)
+    ttk.Label(smu_tab, text="Модель SMU").grid(row=0, column=0, sticky="e", padx=(0, 8), pady=4)
+    ttk.Combobox(smu_tab, textvariable=smu_model, values=(SMU_OSSILA, SMU_TONGHUI),
+                 state="readonly").grid(row=0, column=1, sticky="w", pady=4)
+    add_settings_entry(smu_tab, 1, "COM-порт Ossila", com_var)
+    ttk.Checkbutton(smu_tab, text="Автоопределение COM Ossila", variable=auto_com_var).grid(row=2, column=1, sticky="w")
+    add_settings_entry(smu_tab, 3, "OSR Ossila (1 быстрее, 9 медленнее)", ossila_osr)
+    add_settings_entry(smu_tab, 4, "TH1992: COM USB CDC или IP:порт", tonghui_address)
+    add_settings_entry(smu_tab, 5, "TH1992: NPLC", tonghui_nplc)
+    add_settings_entry(smu_tab, 6, "TH1992: предел тока фотодиода, мкА", tonghui_pd_limit)
+    ttk.Label(smu_tab, text="TH1992: CH1 — OLED, CH2 — фотодиод. Подключение к Force +/−, два провода.",
+              wraplength=580).grid(row=7, column=0, columnspan=2, sticky="w", pady=8)
     add_settings_entry(general, 4, "Площадь пикселя, мм^2", pixel_area_var)
     add_settings_entry(general, 5, "Коэфф. красный R", luminance_red_var)
     add_settings_entry(general, 6, "Коэфф. зеленый G", luminance_green_var)
@@ -286,6 +305,18 @@ def open_settings_window(app) -> None:
             settings["hardware_mode"] = mode_var.get().strip() or HARDWARE_MODE_REAL
             settings["com_port"] = com_var.get().strip() or "COM3"
             settings["auto_com_port"] = bool(auto_com_var.get())
+            settings["smu_model"] = smu_model.get()
+            settings["ossila_osr"] = parse_int(ossila_osr.get(), "OSR Ossila")
+            address = tonghui_address.get().strip()
+            nplc = parse_float(tonghui_nplc.get(), "NPLC TH1992")
+            pd_limit = parse_float(tonghui_pd_limit.get(), "Предел тока фотодиода TH1992")
+            if not 1 <= settings["ossila_osr"] <= 9:
+                raise ValueError("OSR Ossila должен быть от 1 до 9.")
+            if not 0.001 <= nplc <= 10 or not 0.001 <= pd_limit <= 3_030_000:
+                raise ValueError("TH1992: NPLC от 0,001 до 10, предел фотодиода от 0,001 до 3 030 000 мкА.")
+            if address or (settings["hardware_mode"] == HARDWARE_MODE_REAL and settings["smu_model"] == SMU_TONGHUI):
+                validate_connection(address)
+            settings["tonghui"] = {"address": address, "nplc": nplc, "photodiode_limit_uA": pd_limit}
             geometric_coefficient = parse_float(
                 geometric_coefficient_var.get(),
                 "Геометрический коэффициент",

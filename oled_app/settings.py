@@ -18,6 +18,7 @@ from .constants import (
     RAW_DATA_POLICY_KEEP_SEPARATE,
     SCRIPT_DIR,
     SIM_CONFIG_FILE,
+    SMU_OSSILA,
 )
 
 
@@ -107,6 +108,9 @@ DEFAULT_APP_SETTINGS: Dict[str, Any] = {
     "hardware_mode": HARDWARE_MODE_SIM,
     "com_port": "SIM",
     "auto_com_port": False,
+    "smu_model": SMU_OSSILA,
+    "ossila_osr": 5,
+    "tonghui": {"address": "", "nplc": 0.1, "photodiode_limit_uA": 100.0},
     "simulator_config_path": str(APP_DATA_ROOT / SIM_CONFIG_FILE),
     "camera": {
         "host": "192.168.4.1",

@@ -139,7 +139,6 @@ export default function SpectrumWorkspace({initialTarget = null}: {initialTarget
 
   const curve = state?.optimization ?? state?.latest_spectrum ?? null;
   return <section className="spectrum-workspace">
-    <Notice title="Спектры · эмулятор">Первый спектральный контур v2 снимает один выбранный пиксель или отдельный SIM_SPECTRUM. Backend подбирает T_int, контролирует ток и сохраняет совместимые CSV/Excel. Реальные приборы не включаются.</Notice>
     {!connected && <Notice tone="warning" title="Соединение восстанавливается">Измерение продолжает выполняться на сервере; экран восстановит состояние.</Notice>}
     {error && <Notice tone="danger" title="Не удалось выполнить действие">{error}</Notice>}
     <Panel>
@@ -152,14 +151,14 @@ export default function SpectrumWorkspace({initialTarget = null}: {initialTarget
           setTarget({series_path: series!.path, pixel_id: candidates[0].pixel_id});
         }
       }}>
-        <option value="single">Один пиксель / SIM_SPECTRUM</option>
+        <option value="single">Один пиксель или отдельный запуск</option>
         <option value="substrate">Подложка последовательно</option>
         <option value="priority">Очередь отмеченных серии</option>
       </select></label>
       <label>Пиксель <select disabled={busy || Boolean(state?.active)} value={target?.pixel_id ?? ""} onChange={(event) => {
         setTarget(event.target.value && series ? {series_path: series.path, pixel_id: event.target.value} : null); setPreflight(null);
       }}>
-        {mode === "single" && <option value="">Отдельный запуск SIM_SPECTRUM</option>}
+        {mode === "single" && <option value="">Отдельный запуск</option>}
         {series?.pixels.filter((pixel) => mode === "single" || (pixel.last_ivl_file && pixel.opening_voltage_V != null && !pixel.last_spectrum_file && (mode !== "priority" || pixel.spectrum_priority) && (!queuedOnly || pixel.spectrum_priority))).map((pixel) => <option key={pixel.pixel_id} value={pixel.pixel_id}>{pixel.pixel_id} · {pixel.status}{pixel.opening_voltage_V ? ` · Vоткр ${pixel.opening_voltage_V}` : ""}</option>)}
       </select></label>
       {!series && <p>Чтобы выбрать реальный идентификатор пикселя, откройте тестовую серию в разделе «Серия».</p>}

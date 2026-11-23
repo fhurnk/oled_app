@@ -308,13 +308,13 @@ function App() {
         <header className="topbar">
           <div>
             <div className="title-row">
-              <h1>{activeView === "overview" ? "Обзор приложения" : activeView === "ivl" ? "ВАЯХ · эмулятор" : activeView === "spectrum" ? "Спектры · эмулятор" : activeView === "stability" ? "Стабильность · эмулятор" : activeView === "camera" ? "Камера" : activeView === "reports" ? "Отчёты" : activeView === "recalculation" ? "Пересчёты" : activeView === "settings" ? "Настройки приложения" : activeView === "diagnostics" ? "Диагностика" : "Серии OLED"}</h1>
+              <h1>{activeView === "overview" ? "Обзор приложения" : activeView === "ivl" ? "ВАЯХ" : activeView === "spectrum" ? "Спектры" : activeView === "stability" ? "Стабильность" : activeView === "camera" ? "Камера" : activeView === "reports" ? "Отчёты" : activeView === "recalculation" ? "Пересчёты" : activeView === "settings" ? "Настройки приложения" : activeView === "diagnostics" ? "Диагностика" : "Серии OLED"}</h1>
               <span className="alpha-badge">ALPHA</span>
             </div>
             <p>
               {activeView === "overview"
                 ? "Аппаратный proof of concept новой desktop-оболочки"
-                : activeView === "ivl" ? "Измерение пикселя на эмуляторе · CSV, Excel и журнал" : activeView === "spectrum" ? "Очередь спектров · подбор T_int, CSV, Excel и журнал" : activeView === "stability" ? "Удержание тока или напряжения · динамическая уставка и журнал" : activeView === "camera" ? "Raspberry Pi service · LiveView и удалённые файлы" : activeView === "reports" ? "Полный отчёт, ВАЯХ или спектры · Excel и Origin Project" : activeView === "recalculation" ? "Спектральная калибровка и пакетный пересчёт светимости" : activeView === "settings" ? "Общие параметры, оборудование и расширенные режимы измерений" : activeView === "diagnostics" ? "Версия, подключения, пути, операции и безопасная сводка ошибок" : "Создание, открытие и совместимый журнал измерений"}
+                : activeView === "ivl" ? "Измерение пикселя · CSV, Excel и журнал" : activeView === "spectrum" ? "Очередь спектров · подбор T_int, CSV, Excel и журнал" : activeView === "stability" ? "Удержание тока или напряжения · динамическая уставка и журнал" : activeView === "camera" ? "Raspberry Pi service · LiveView и удалённые файлы" : activeView === "reports" ? "Полный отчёт, ВАЯХ или спектры · Excel и Origin Project" : activeView === "recalculation" ? "Спектральная калибровка и пакетный пересчёт светимости" : activeView === "settings" ? "Общие параметры, оборудование и расширенные режимы измерений" : activeView === "diagnostics" ? "Версия, подключения, пути, операции и безопасная сводка ошибок" : "Создание, открытие и совместимый журнал измерений"}
             </p>
           </div>
           <div className="topbar__hardware">

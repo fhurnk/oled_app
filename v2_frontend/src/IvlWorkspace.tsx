@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { cancelGuidedCamera, continueGuidedCamera, fetchGuidedCameraState, finishGuidedCamera, prepareGuidedCamera, fetchIvlState, preflightIvl, startIvl, stopIvl, fetchSeriesState, decideIvlOpening, decideIvlQueue, type ActiveSeries, type GuidedCameraState, type IvlTarget, type IvlState, type IvlPreflight } from "./api";
 import { Button, Notice, Panel } from "./design-system/components";
 import GuidedCameraPanel from "./GuidedCameraPanel";
-import LivePocChart from "./LivePocChart";
+import LivePocChart, { type IvChartMode } from "./LivePocChart";
 
 const fields: [string, string][] = [
   ["sweep_start", "Начало, В"], ["sweep_end", "Конец, В"],
-  ["sweep_increment", "Шаг, В"], ["sweep_time_per_point", "Выдержка, с"],
+["sweep_increment", "Шаг, В"], ["sweep_time_per_point", "Выдержка перед считыванием, с"],
   ["current_limit_mA", "Лимит тока, мА"], ["pixel_area_mm2", "Площадь, мм²"],
   ["photodiode_threshold_uA", "Рабочий фототок, мкА"],
   ["working_confirmation_points", "Следующих точек WORKING"],
@@ -130,9 +130,11 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
   }
 
   const guidedActive = Boolean(guided?.active);
+  const [chartMode, setChartMode] = useState<IvChartMode>("currents");
+  const points = state?.points ?? [];
+  const pointInterval = points[points.length - 1]?.point_interval_s;
 
   return <section className="ivl-workspace">
-    <Notice title="ВАЯХ · эмулятор">Можно измерить выбранный пиксель тестовой серии или выполнить отдельный запуск SIM_IVL. Серийные результаты попадут в журнал с пометкой «ЭМУЛЯТОР v2». Реальные приборы не включаются.</Notice>
     {guidedCamera && <Notice tone="warning" title="Измерение с камерой">После проверки параметров кнопка запуска сначала сделает фото. Само измерение начнётся только после вашего подтверждения и будет записано на видео.</Notice>}
     {!connected && <Notice tone="warning" title="Соединение восстанавливается">Состояние операции будет получено с сервера. Измерение продолжает выполняться при уходе с экрана.</Notice>}
     {error && <Notice tone="danger" title="Не удалось выполнить действие">{error}</Notice>}
@@ -144,13 +146,13 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
         if (enabled && !target && series?.pixels[0]) setTarget({series_path: series.path, pixel_id: series.pixels[0].pixel_id});
         setPreflight(null);
       }}>
-        <option value="single">Один пиксель / SIM_IVL</option>
+        <option value="single">Один пиксель или отдельный запуск</option>
         <option value="series">Вся серия последовательно</option>
       </select></label>
       <label>{seriesMode ? "Стартовый пиксель" : "Пиксель"} <select disabled={busy || Boolean(state?.active) || guidedActive || guidedCamera} value={target?.pixel_id ?? ""} onChange={(event) => {
         setTarget(event.target.value && series ? {series_path: series.path, pixel_id: event.target.value} : null); setPreflight(null);
       }}>
-        {!seriesMode && <option value="">Отдельный запуск SIM_IVL</option>}
+        {!seriesMode && <option value="">Отдельный запуск</option>}
         {series?.pixels.map((pixel) => <option key={pixel.pixel_id} value={pixel.pixel_id}>{pixel.pixel_id} · {pixel.status}</option>)}
       </select></label>
       {seriesMode && <label className="ivl-checkbox"><input disabled={busy || Boolean(state?.active)} type="checkbox" checked={skipNonworking} onChange={(event) => { setSkipNonworking(event.target.checked); setPreflight(null); }} />Пропускать пиксели со статусом NONWORKING или BURNED</label>}
@@ -188,14 +190,21 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
       </div>
     </Panel>}
     <Panel>
-      <h2>{labels[state?.status ?? "idle"]} · {state?.pixel_id ?? "SIM_IVL"} · {state?.point_count ?? 0} точек</h2>
+      <h2>{labels[state?.status ?? "idle"]}{state?.pixel_id ? ` · ${state.pixel_id}` : ""} · {state?.point_count ?? 0} точек</h2>
       <p>На графике цикл {state?.cycle ?? 1}. Всего завершённых циклов: {state?.result?.cycles ?? "—"}.</p>
       {state?.queue && <div className="ivl-queue-progress">
         <strong>Очередь серии: {state.queue.completed} завершено · {state.queue.remaining} осталось · {state.queue.attempts} попыток</strong>
         <span>Старт: {state.queue.start_pixel}. Автопропуск: {state.queue.skip_nonworking ? "включён" : "выключен"}. Пропущено: {state.queue.skipped_pixels.length}.</span>
       </div>}
       {state?.params && state.active && <p>Активный цикл: {state.params.sweep_start}–{state.params.sweep_end} В, шаг {state.params.sweep_increment} В, лимит {state.params.current_limit_mA} мА.</p>}
-      <LivePocChart points={state?.points ?? []} />
+      <label>График <select value={chartMode} onChange={(event) => setChartMode(event.currentTarget.value as IvChartMode)}>
+        <option value="currents">Ток OLED и фототок</option>
+        <option value="conductance_mS">dI/dV, мСм</option>
+        <option value="resistance_ohm">dV/dI, Ом</option>
+      </select></label>
+      <LivePocChart points={points} mode={chartMode} />
+      {chartMode === "resistance_ohm" && <p>На участке малых напряжений, до открытия OLED, dV/dI позволяет оценить шунтирующее сопротивление.</p>}
+      {(state?.instrument || pointInterval != null) && <p>{state?.instrument}{pointInterval != null && ` · Между последними точками ${pointInterval.toFixed(3)} с`}</p>}
       <p>{state?.message}</p>
       {state?.error && <Notice tone="danger" title="Ошибка измерения">{state.error}</Notice>}
       {state?.safe_shutdown_confirmed === true && <p>Отключение выходов SMU подтверждено.</p>}

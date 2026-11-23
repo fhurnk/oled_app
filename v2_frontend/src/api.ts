@@ -37,6 +37,9 @@ export type AppState = {
 export type SettingsDocument = {
   default_root: string;
   hardware_mode: "simulator" | "real";
+  smu_model: "Ossila" | "Tonghui TH1992";
+  ossila_osr: number;
+  tonghui: {address: string; nplc: number; photodiode_limit_uA: number};
   com_port: string;
   auto_com_port: boolean;
   simulator_config_path: string;
@@ -595,11 +598,17 @@ export type IvlQueueState = IvlQueuePreview & {
   results: {pixel_id: string; status: string; file: string; journaled: boolean}[];
 };
 export type IvlInput = Record<string, number | IvlTarget | IvlQueueInput | null>;
+export type IvlPoint = Omit<PocPoint, "spectrum_peak_nm" | "spectrum_peak_counts"> & {
+  point_interval_s: number | null;
+  differential_voltage_V: number | null;
+  conductance_mS: number | null;
+  resistance_ohm: number | null;
+};
 export type IvlState = {
   status: string; active: boolean; run_id: string | null;
-  points: Omit<PocPoint, "spectrum_peak_nm" | "spectrum_peak_counts">[];
+  points: IvlPoint[];
   error: string | null; safe_shutdown_confirmed: boolean | null;
-  params?: Record<string, number>; raw_file?: string; message?: string;
+  params?: Record<string, number>; raw_file?: string; message?: string; instrument?: string;
   target?: IvlTarget | null; pixel_id?: string; cycle?: number; point_count?: number;
   queue?: IvlQueueState | null;
   decision?: {id: string; kind: string; message: string; pixel_id?: string; actions?: string[]} | null;

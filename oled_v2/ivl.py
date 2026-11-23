@@ -1,4 +1,4 @@
-"""Simulator IVL sessions: cycles, selected series pixel and operator decisions."""
+"""IVL sessions: cycles, selected series pixel and operator decisions."""
 
 from copy import deepcopy
 from pathlib import Path
@@ -7,8 +7,8 @@ import threading
 import time
 from uuid import uuid4
 
-from oled_app.constants import HARDWARE_MODE_SIM
-from oled_app.hardware import prepare_hardware_environment, safe_shutdown_smu
+from oled_app.hardware import prepare_hardware_environment, shutdown_smu_with_reconnect
+from oled_app.hardware.smu import open_smu
 from oled_app.measurements.ivl import IVLParams, MeasurementStopped, run_ivl_cycle
 from oled_app.measurements.raw_io import RawCsvWriter, raw_csv_path
 from oled_app.series.paths import ensure_measurement_folder
@@ -20,12 +20,13 @@ from oled_app.processing.ivl_results import (
 )
 from oled_app.settings import load_app_settings
 from .logging_setup import log_directory
+from .measurement_hardware import configure_run, hardware_label, hardware_settings, is_real
 from .poc import utc_now
 
 
 FIELDS = {
     "sweep_start": (0, 10), "sweep_end": (0, 10),
-    "sweep_increment": (0.001, 1), "sweep_time_per_point": (0.01, 0.5),
+    "sweep_increment": (0.001, 1), "sweep_time_per_point": (0, 5),
     "current_limit_mA": (0.01, 10), "pixel_area_mm2": (0.001, 1000),
     "photodiode_threshold_uA": (0, 1000),
     "opening_photodiode_threshold_uA": (0, 1000),
@@ -80,8 +81,9 @@ def validate_params(payload):
 
 
 class IvlController:
-    def __init__(self, output_root=None, series_service=None):
+    def __init__(self, output_root=None, series_service=None, *, allow_real=False):
         self.output_root = Path(output_root) if output_root else log_directory().parent / "simulator_ivl"
+        self.allow_real = allow_real
         self.series_service = series_service
         self._lock = threading.RLock()
         self._decision_ready = threading.Event()
@@ -118,7 +120,9 @@ class IvlController:
 
     def preflight(self, payload):
         params, target, queue = self._prepare(payload)
-        return {"mode": "simulator", "params": {k: getattr(params, k) for k in FIELDS},
+        settings = hardware_settings(self.allow_real)
+        instrument = hardware_label(settings)
+        return {"mode": settings["hardware_mode"], "params": {k: getattr(params, k) for k in FIELDS},
                 "target": {k: target[k] for k in ("series_path", "pixel_id")} if target else None,
                 "queue": self._queue_public(queue) if queue else None,
                 "output_root": (target or queue or {}).get("series_path", str(self.output_root)),
@@ -126,12 +130,13 @@ class IvlController:
                 "luminance_coefficient": params.luminance_cd_m2_per_uA,
                 "spectral_calibration": (params.luminance_calibration_model is not None
                                          if target else None if queue else False),
-                "note": (f"Эмулятор: очередь из {len(queue['targets'])} пикселей будет записана в журнал серии."
-                         if queue else "Эмулятор: результат будет записан в журнал выбранной серии."
-                         if target else "Эмулятор SIM_IVL: результаты отделены от серий.")}
+                "note": (f"{instrument}. Очередь из {len(queue['targets'])} пикселей будет записана в журнал серии."
+                         if queue else f"{instrument}. Результат будет записан в журнал выбранной серии."
+                         if target else f"{instrument}. Результат хранится отдельно от серий.")}
 
     def start(self, payload):
         params, target, queue = self._prepare(payload)
+        settings = hardware_settings(self.allow_real)
         with self._lock:
             if self._state["active"]:
                 raise RuntimeError("ВАЯХ уже выполняется.")
@@ -139,14 +144,14 @@ class IvlController:
             self._decision_ready.clear()
             self._state = {"status": "running", "active": True, "points": [], "error": None,
                            "safe_shutdown_confirmed": None, "result": None,
-                           "run_id": uuid4().hex, "started_at": utc_now(),
+                           "run_id": uuid4().hex, "started_at": utc_now(), "instrument": hardware_label(settings),
                            "pixel_id": (target["pixel_id"] if target else
-                                        queue["targets"][0]["pixel_id"] if queue else "SIM_IVL"),
+                                        queue["targets"][0]["pixel_id"] if queue else ("IVL" if is_real(settings) else "SIM_IVL")),
                            "target": {k: target[k] for k in ("series_path", "pixel_id")} if target else None,
                            "cycle": 1, "point_count": 0, "decision": None,
                            "params": {k: getattr(params, k) for k in FIELDS},
                            "queue": self._queue_state(queue) if queue else None}
-            self._thread = threading.Thread(target=self._run, args=(params, target, queue), daemon=True,
+            self._thread = threading.Thread(target=self._run, args=(params, target, queue, settings), daemon=True,
                                             name="oled-v2-ivl")
             self._thread.start()
             return self.snapshot()
@@ -275,23 +280,25 @@ class IvlController:
                 "voltage_measured_V": row["Voltage OLED / LED measured (V)"],
                 "current_mA": row["Current OLED / LED (mA)"],
                 "photodiode_uA": row["Photodiode current (uA)"],
+                "point_interval_s": row.get("Point interval (s)"),
+                "differential_voltage_V": row.get("Differential voltage (V)"),
+                "conductance_mS": row.get("dI/dV (mS)"),
+                "resistance_ohm": row.get("dV/dI (Ohm)"),
             })
         if self._stop.is_set():
             raise MeasurementStopped()
 
-    def _run(self, params, target, queue):
+    def _run(self, params, target, queue, settings):
         final_status = "failed"
         run_id = self._state["run_id"]
         try:
             private_folder = self.output_root / run_id
             private_folder.mkdir(parents=True, exist_ok=False)
-            settings = deepcopy(load_app_settings())
-            settings["hardware_mode"] = HARDWARE_MODE_SIM
-            settings["simulator_config_path"] = str(private_folder / "simulator_config.json")
+            standalone_id = configure_run(settings, private_folder, params, self._log, "IVL")
             if queue:
                 self._run_queue(params, queue, settings, private_folder, run_id)
             else:
-                self._measure_one(params, target, settings, private_folder, run_id)
+                self._measure_one(params, target, settings, private_folder, run_id, standalone_id)
             final_status = "completed"
         except MeasurementStopped:
             final_status = "stopped"
@@ -380,8 +387,8 @@ class IvlController:
             self._state["queue"]["remaining"] = 0
         self._log("Очередь ВАЯХ серии завершена.")
 
-    def _measure_one(self, params, target, settings, private_folder, run_id):
-        pixel_id = target["pixel_id"] if target else "SIM_IVL"
+    def _measure_one(self, params, target, settings, private_folder, run_id, standalone_id="IVL"):
+        pixel_id = target["pixel_id"] if target else standalone_id
         if target:
             folder = ensure_measurement_folder(
                 Path(target["series_path"]), "IVL", pixel_id, target["pixel_row"]
@@ -392,10 +399,9 @@ class IvlController:
             )
             raw = raw_csv_path(folder, stem + "_raw.csv", settings)
         else:
-            folder, stem = private_folder, "IVL_SIM_IVL"
+            folder, stem = private_folder, f"IVL_{pixel_id}"
             raw = folder / (stem + "_raw.csv")
         prepare_hardware_environment(pixel_id, settings, self._log)
-        import xtralien
         with self._lock:
             self._state["output_folder"] = str(folder)
             self._state["raw_file"] = str(raw)
@@ -405,7 +411,7 @@ class IvlController:
         started = time.monotonic()
         confirmed = None
         with RawCsvWriter(raw, IVL_RAW_HEADERS) as writer:
-            with xtralien.Device("SIM") as smu:
+            with open_smu(params.com_port, settings) as smu:
                 try:
                     cycle_number = 1
                     while cycle_number <= cycles_to_run:
@@ -415,6 +421,7 @@ class IvlController:
                             smu, pixel_id, cycle_number, params, self._log,
                             progress_callback=self._point, raw_writer=writer,
                             measurement_started_monotonic=started,
+                            app_settings=settings,
                         )
                         cycles.append(cycle)
                         if cycle["status"] == "BURNED" and confirmations_left > 0:
@@ -428,7 +435,7 @@ class IvlController:
                             raise MeasurementStopped()
                         cycle_number += 1
                 finally:
-                    confirmed = safe_shutdown_smu(smu)
+                    confirmed = shutdown_smu_with_reconnect(smu, params.com_port, log=self._log)
                     with self._lock:
                         self._state["safe_shutdown_confirmed"] = confirmed
         if confirmed is not True:
@@ -441,6 +448,8 @@ class IvlController:
             raw, folder / (stem + ".xlsx"), pixel_id, params, cycles
         )
         result = {
+            "hardware_mode": settings["hardware_mode"],
+            "instrument": hardware_label(settings),
             "file": str(workbook),
             "status": final_ivl_status(cycles),
             "opening_voltage": next(
