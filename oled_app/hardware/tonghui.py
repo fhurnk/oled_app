@@ -110,13 +110,30 @@ class TonghuiTH1992:
                 confirmed = False
         for channel in (1, 2):
             try:
-                if self.query(f":OUTP{channel}:STAT?").upper() not in {"0", "OFF"}:
-                    confirmed = False
-                else:
-                    self.write(f":SOUR{channel}:VOLT 0")
+                self._wait_output_state(channel, enabled=False)
+                self.write(f":SOUR{channel}:VOLT 0")
             except (OSError, ValueError):
                 confirmed = False
         return confirmed
+
+    def _wait_output_state(self, channel: int, enabled: bool) -> None:
+        command = f":OUTP{channel}:STAT?"
+        states = {"0": False, "OFF": False, "1": True, "ON": True}
+        expected = "ON" if enabled else "OFF"
+        # A state query sent right after the setter can still return the previous state.
+        deadline = time.monotonic() + 1.0
+        while True:
+            reply = self.query(command)
+            state = states.get(reply.upper())
+            if state == enabled:
+                return
+            remaining = deadline - time.monotonic()
+            if state is None or remaining <= 0:
+                raise OSError(
+                    f"TH1992 CH{channel}: выход не подтвердил {expected}. "
+                    f"Ответ на {command}: {reply!r}."
+                )
+            time.sleep(min(0.05, remaining))
 
 
 class TonghuiChannel:
@@ -178,9 +195,7 @@ class TonghuiChannel:
 
     def enabled(self, enabled: bool, response=0) -> None:
         self._device.write(f":OUTP{self.index}:STAT {'ON' if enabled else 'OFF'}")
-        state = self._device.query(f":OUTP{self.index}:STAT?").upper()
-        if state not in ({"1", "ON"} if enabled else {"0", "OFF"}):
-            raise OSError(f"TH1992 CH{self.index}: выход не подтвердил состояние {enabled}.")
+        self._device._wait_output_state(self.index, enabled)
 
     def measure(self):
         return [self._device.measure(str(self.index), 2)]

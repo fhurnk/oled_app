@@ -31,6 +31,8 @@ class TonghuiSerial:
         }
         self.ignore_source_mode = False
         self.invalid_measurement = False
+        self.delay_output_state = False
+        self.pending_output_states = {}
 
     def __enter__(self):
         return self
@@ -56,6 +58,8 @@ class TonghuiSerial:
             if command.endswith(":FUNC:ON?"):
                 key = key.removesuffix(":ON")
             reply = self.values[key]
+            if key in self.pending_output_states:
+                self.values[key] = self.pending_output_states.pop(key)
         else:
             key, value = command.split()
             if key.endswith(":VOLT:RANG:AUTO") and key.startswith(":SENS"):
@@ -63,7 +67,9 @@ class TonghuiSerial:
                 if self.values.get(f"{source}:FUNC:MODE") == "VOLT":
                     self.replies.append(b"Source mode error\n")
                     return len(data)
-            if key != ":SOUR1:FUNC:MODE" or (
+            if self.delay_output_state and key.startswith(":OUTP") and key.endswith(":STAT"):
+                self.pending_output_states[key] = value
+            elif key != ":SOUR1:FUNC:MODE" or (
                 not self.ignore_source_mode and self.values[":SENS1:FUNC"] == "Power"
             ):
                 self.values[key] = value
@@ -91,6 +97,7 @@ class TestSmuMeasurement(unittest.TestCase):
 
     def test_tonghui_v2_real_run_pairs_channels_and_shuts_down(self):
         instrument = TonghuiSerial()
+        instrument.delay_output_state = True
         settings = th_settings()
         with TemporaryDirectory() as folder, patch("serial.Serial", return_value=instrument), patch(
             "oled_v2.measurement_hardware.load_app_settings", return_value=settings
@@ -113,6 +120,11 @@ class TestSmuMeasurement(unittest.TestCase):
                 self.assertIn(":SENS1:CURR:PROT 0.01", instrument.commands)
                 self.assertIn(":SENS2:CURR:PROT 0.0001", instrument.commands)
                 for index in (1, 2):
+                    set_output = f":OUTP{index}:STAT ON"
+                    state_query = f":OUTP{index}:STAT?"
+                    first_enable = instrument.commands.index(set_output)
+                    self.assertEqual(instrument.commands.count(set_output), 1)
+                    self.assertEqual(instrument.commands[first_enable + 1:first_enable + 3], [state_query, state_query])
                     self.assertIn(f":SOUR{index}:VOLT:RANG:AUTO ON", instrument.commands)
                     self.assertIn(f":SENS{index}:CURR:RANG:AUTO ON", instrument.commands)
                     self.assertNotIn(f":SENS{index}:VOLT:RANG:AUTO ON", instrument.commands)
@@ -125,6 +137,16 @@ class TestSmuMeasurement(unittest.TestCase):
                     self.assertIn("dV_dI_ohm", raw.readline())
             finally:
                 controller.shutdown()
+
+    def test_tonghui_output_error_reports_reply_without_repeating_command(self):
+        instrument = TonghuiSerial()
+        with patch("serial.Serial", return_value=instrument), open_smu("COM12", th_settings()) as smu:
+            with patch.object(smu, "query", return_value="Output error") as query:
+                with self.assertRaisesRegex(OSError, r"CH1.*ON.*:OUTP1:STAT\?.*Output error"):
+                    smu.smu1.enabled(True)
+                query.assert_called_once_with(":OUTP1:STAT?")
+            self.assertTrue(smu.shutdown())
+        self.assertEqual(instrument.commands.count(":OUTP1:STAT ON"), 1)
 
     def test_wrong_identity_and_overload_are_rejected(self):
         settings = th_settings()
