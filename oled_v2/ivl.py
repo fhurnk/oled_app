@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from oled_app.hardware import prepare_hardware_environment, shutdown_smu_with_reconnect
 from oled_app.hardware.smu import open_smu
-from oled_app.measurements.ivl import IVLParams, MeasurementStopped, run_ivl_cycle
+from oled_app.measurements.ivl import IVLParams, MeasurementStopped, ivl_tonghui_trace, run_ivl_cycle
 from oled_app.measurements.raw_io import RawCsvWriter, raw_csv_path
 from oled_app.series.paths import ensure_measurement_folder
 from oled_app.processing.ivl_preview import create_ivl_thumbnail, ivl_thumbnail_path
@@ -410,7 +410,7 @@ class IvlController:
         confirmations_left = params.burned_confirmation_cycles
         started = time.monotonic()
         confirmed = None
-        with RawCsvWriter(raw, IVL_RAW_HEADERS) as writer:
+        with ivl_tonghui_trace(raw, params, settings, self._log), RawCsvWriter(raw, IVL_RAW_HEADERS) as writer:
             with open_smu(params.com_port, settings) as smu:
                 try:
                     cycle_number = 1
@@ -438,8 +438,8 @@ class IvlController:
                     confirmed = shutdown_smu_with_reconnect(smu, params.com_port, log=self._log)
                     with self._lock:
                         self._state["safe_shutdown_confirmed"] = confirmed
-        if confirmed is not True:
-            raise RuntimeError("Отключение выходов SMU не подтверждено; запись в журнал отменена.")
+            if confirmed is not True:
+                raise RuntimeError("Отключение выходов SMU не подтверждено; запись в журнал отменена.")
         if self._stop.is_set():
             raise MeasurementStopped()
         with self._lock:

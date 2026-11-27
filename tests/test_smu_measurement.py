@@ -14,7 +14,7 @@ from xtralien import Device as XtralienDevice
 from oled_app.hardware.auto_com import effective_com_port
 from oled_app.hardware.ossila import shutdown_smu_with_reconnect
 from oled_app.hardware.smu import open_smu, start_voltage_measurement
-from oled_app.measurements.ivl import IVLParams, ivl_differential, run_ivl_cycle
+from oled_app.measurements.ivl import IVLParams, ivl_differential, run_ivl_cycle, run_ivl_measurement
 from oled_app.settings import DEFAULT_APP_SETTINGS
 from oled_v2.ivl import IvlController
 
@@ -25,6 +25,7 @@ class TonghuiSerial:
     def __init__(self, identity="Tonghui,TH1992,123,1.0"):
         self.identity = identity
         self.commands = []
+        self.read_sizes = []
         self.replies = deque()
         self.values = {
             ":OUTP1:STAT": "0",
@@ -85,8 +86,16 @@ class TonghuiSerial:
         self.replies.append((reply + "\n").encode("ascii"))
         return len(data)
 
-    def read_until(self, *, size):
-        return self.replies.popleft() if self.replies else b""
+    @property
+    def in_waiting(self):
+        return len(self.replies[0]) if self.replies else 0
+
+    def read(self, size):
+        self.read_sizes.append(size)
+        chunk = self.replies.popleft() if self.replies else b""
+        if len(chunk) > size:
+            self.replies.appendleft(chunk[size:])
+        return chunk[:size]
 
 
 def th_settings():
@@ -143,8 +152,40 @@ class TestSmuMeasurement(unittest.TestCase):
                 self.assertEqual(instrument.values[":OUTP2:STAT"], "OFF")
                 with open(state["raw_file"], encoding="utf-8") as raw:
                     self.assertIn("dV_dI_ohm", raw.readline())
+                self.assertFalse(Path(state["raw_file"]).with_suffix(".th1992.log").exists())
             finally:
                 controller.shutdown()
+
+    def test_tk_ivl_keeps_tonghui_trace_only_for_the_failed_run(self):
+        failing = TonghuiSerial()
+        read = failing.read
+
+        def read_with_failure(size):
+            if failing.commands.count(":MEAS? (@1,2)") == 2:
+                raise OSError("ClearCommError failed (WinError 22)")
+            return read(size)
+
+        params = IVLParams(com_port="COM12", sweep_end=0.2, sweep_increment=0.1,
+                           sweep_time_per_point=0, num_cycles=1)
+        with TemporaryDirectory() as folder:
+            output = Path(folder)
+            log = Mock()
+            with patch.object(failing, "read", side_effect=read_with_failure), patch(
+                "serial.Serial", side_effect=[failing, TonghuiSerial()]
+            ):
+                with self.assertRaisesRegex(OSError, "ClearCommError failed"):
+                    run_ivl_measurement("failed", output, params, log, th_settings())
+            files = list(output.rglob("*.th1992.log"))
+            self.assertEqual(len(files), 1)
+            trace = files[0].read_text(encoding="utf-8")
+            self.assertIn("POINT 1/2 0.1 V", trace)
+            self.assertIn("READ ERROR COM12 (:MEAS? (@1,2))", trace)
+            self.assertIn("ClearCommError failed (WinError 22)", trace)
+            self.assertIn("Выходы SMU сброшены после переподключения", trace)
+            with patch("serial.Serial", return_value=TonghuiSerial()):
+                result = run_ivl_measurement("success", output, params, log, th_settings())
+            self.assertTrue(result["file"].exists())
+            self.assertEqual(list(output.rglob("*.th1992.log")), files)
 
     def test_tonghui_output_error_reports_reply_without_repeating_command(self):
         instrument = TonghuiSerial()
@@ -160,11 +201,24 @@ class TestSmuMeasurement(unittest.TestCase):
         instrument = TonghuiSerial()
         instrument.measurement_chunks = [b"6.0,0.00", b"", b"012,-5.0,-3e-6\r\n"]
         with patch("serial.Serial", return_value=instrument), open_smu("COM12", th_settings()) as smu:
+            instrument.read_sizes.clear()
             clock = Mock()
             clock.monotonic.side_effect = [0.0, 0.0, 3.1, 3.4]
             with patch("oled_app.hardware.tonghui.time", clock):
                 self.assertEqual(smu.measure_pair(), ((6.0, 0.00012), (-5.0, -3e-6)))
         self.assertEqual(instrument.commands.count(":MEAS? (@1,2)"), 1)
+        self.assertEqual(instrument.read_sizes, [len(instrument.measurement_chunks[0]), 1,
+                                                len(instrument.measurement_chunks[2])])
+
+    def test_tonghui_failed_write_reports_port_and_blocks_further_queries(self):
+        instrument = TonghuiSerial()
+        with patch("serial.Serial", return_value=instrument), open_smu("COM12", th_settings()) as smu:
+            with patch.object(smu, "_write_bytes", side_effect=OSError("WriteFile failed")) as write:
+                with self.assertRaisesRegex(OSError, r"COM12.*:MEAS\?.*WriteFile failed"):
+                    smu.measure_pair()
+                with self.assertRaisesRegex(OSError, "переподключение"):
+                    smu.query(":OUTP1:STAT?")
+                write.assert_called_once_with(b":MEAS? (@1,2)\n")
 
     def test_tonghui_timeout_confirms_outputs_on_fresh_connection(self):
         instrument = TonghuiSerial()

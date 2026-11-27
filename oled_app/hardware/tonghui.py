@@ -9,11 +9,19 @@ import time
 from contextlib import ExitStack
 from functools import partial
 
+from .tonghui_trace import trace_tonghui
+
 
 _READ_POLL_S = 0.25
 _MAX_REPLY_BYTES = 1024
 _QUERY_TIMEOUT_S = 3.0
 _MEASUREMENT_TIMEOUT_S = 5.0
+
+
+def _read_serial_chunk(stream) -> bytes:
+    # Read buffered bytes together. On Windows, every read() checks COM status.
+    size = min(stream.in_waiting, _MAX_REPLY_BYTES)
+    return stream.read(size or 1)
 
 
 def _read_tcp_chunk(sock: socket.socket) -> bytes:
@@ -38,10 +46,12 @@ def validate_connection(address: str) -> None:
 class TonghuiTH1992:
     def __init__(self, address: str):
         validate_connection(address)
+        self._address = address
         self._connection = ExitStack()
         self._receive_buffer = b""
         self._reply_desynchronized = False
         try:
+            trace_tonghui(f"OPEN {address}")
             if address.upper().startswith("COM") and ":" not in address:
                 from serial import Serial
 
@@ -49,7 +59,7 @@ class TonghuiTH1992:
                     Serial(address, baudrate=115200, timeout=_READ_POLL_S, write_timeout=3)
                 )
                 self._stream.reset_input_buffer()
-                self._read_chunk = partial(self._stream.read_until, size=_MAX_REPLY_BYTES)
+                self._read_chunk = partial(_read_serial_chunk, self._stream)
                 self._write_bytes = self._stream.write
             else:
                 host, _, port = address.rpartition(":")
@@ -75,16 +85,24 @@ class TonghuiTH1992:
 
     def close(self):
         self._connection.close()
+        trace_tonghui(f"CLOSE {self._address}")
 
     def write(self, command: str) -> None:
         data = (command + "\n").encode("ascii")
-        written = self._write_bytes(data)
+        trace_tonghui(f"> {command}")
+        try:
+            written = self._write_bytes(data)
+        except OSError as exc:
+            self._reply_desynchronized = True
+            trace_tonghui(f"WRITE ERROR {self._address} ({command}): {exc!r}")
+            raise OSError(f"TH1992 ({self._address}): сбой отправки {command}. {exc}") from exc
         if written is not None and written != len(data):
+            self._reply_desynchronized = True
             raise OSError(f"TH1992: неполная отправка команды {command}")
 
     def query(self, command: str, *, timeout: float = _QUERY_TIMEOUT_S) -> str:
         if self._reply_desynchronized:
-            raise OSError("TH1992: после сбоя чтения требуется переподключение.")
+            raise OSError("TH1992: после сбоя обмена требуется переподключение.")
         self.write(command)
         deadline = time.monotonic() + timeout
         while True:
@@ -96,17 +114,20 @@ class TonghuiTH1992:
                 self._receive_buffer = tail
                 reply = line.decode("ascii").strip()
                 if reply and not reply.startswith((":", "*")):
+                    trace_tonghui(f"< {reply}")
                     return reply
                 continue
             if time.monotonic() >= deadline:
                 self._reply_desynchronized = True
                 received = "без данных" if not line else f"получено {len(line)} байт без конца строки"
+                trace_tonghui(f"TIMEOUT {self._address} ({command}), pending reply: {line[:128]!r}")
                 raise TimeoutError(f"TH1992: нет полного ответа на {command} за {timeout:g} с ({received}).")
             try:
                 self._receive_buffer += self._read_chunk()
             except OSError as exc:
                 self._reply_desynchronized = True
-                raise OSError(f"TH1992: сбой чтения ответа на {command}. {exc}") from exc
+                trace_tonghui(f"READ ERROR {self._address} ({command}), partial={line[:128]!r}: {exc!r}")
+                raise OSError(f"TH1992 ({self._address}): сбой чтения ответа на {command}. {exc}") from exc
 
     def configure(self, current_limit_mA: float, photodiode_limit_uA: float, nplc: float) -> None:
         if not (0 < current_limit_mA <= 3030 and 0 < photodiode_limit_uA <= 3_030_000):

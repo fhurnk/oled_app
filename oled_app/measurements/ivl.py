@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -12,7 +13,8 @@ import numpy as np
 
 from oled_app.hardware import prepare_hardware_environment, safe_shutdown_smu, shutdown_smu_with_reconnect
 from oled_app.hardware.smu import current_limit_reached as at_current_limit
-from oled_app.hardware.smu import measure_pair, open_smu, start_voltage_measurement
+from oled_app.hardware.smu import measure_pair, open_smu, start_voltage_measurement, uses_tonghui
+from oled_app.hardware.tonghui_trace import keep_tonghui_trace_on_failure, trace_tonghui
 from oled_app.measurements.raw_io import RawCsvWriter, cleanup_raw_files, raw_csv_path
 from oled_app.processing.ivl_results import (
     IVL_RAW_HEADERS,
@@ -23,6 +25,7 @@ from oled_app.processing.ivl_results import (
     save_ivl_workbook as write_ivl_workbook,
 )
 from oled_app.processing.ivl_preview import create_ivl_thumbnail, ivl_thumbnail_path
+from oled_app.settings import load_app_settings
 from oled_app.utils import (
     current_density_mA_cm2,
     luminance_cd_m2_at_voltage,
@@ -167,6 +170,7 @@ def run_ivl_cycle(
     app_settings: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     log(f"\nВАЯХ {pixel_id}, цикл {cycle_number}: до {params.sweep_end:.3f} В, лимит {params.current_limit_mA:.3f} мА")
+    trace_tonghui(f"CYCLE {cycle_number}")
 
     if not math.isfinite(params.sweep_time_per_point) or params.sweep_time_per_point < 0:
         raise ValueError("Выдержка после установки напряжения должна быть неотрицательной.")
@@ -190,6 +194,7 @@ def run_ivl_cycle(
     first_sample_at = None
     log(f"  Выдержка перед считыванием: {params.sweep_time_per_point:g} с.")
     for idx, set_v in enumerate(voltage_values, start=1):
+        trace_tonghui(f"POINT {cycle_number}/{idx} {set_v:g} V")
         smu.smu1.set.voltage(float(set_v), response=0)
         time.sleep(params.sweep_time_per_point)
 
@@ -313,6 +318,20 @@ def save_ivl_workbook(pixel_id: str, output_dir: Path, params: IVLParams, cycles
     return write_ivl_workbook(pixel_id, filename, params, cycles)
 
 
+def ivl_tonghui_trace(raw_file, params, settings, log):
+    settings = settings if settings is not None else load_app_settings()
+    if not uses_tonghui(settings):
+        return nullcontext()
+    tonghui = settings.get("tonghui", {})
+    details = (
+        f"Address {params.com_port}, NPLC {tonghui.get('nplc', 0.1)}, CH2 bias {params.photodiode_bias_V:g} V\n"
+        f"CH1 limit {params.current_limit_mA:g} mA, CH2 limit {tonghui.get('photodiode_limit_uA', 100)} uA\n"
+        f"Sweep {params.sweep_start:g}–{params.sweep_end:g} V, step {params.sweep_increment:g} V, "
+        f"dwell {params.sweep_time_per_point:g} s, requested cycles {params.num_cycles}\n"
+    )
+    return keep_tonghui_trace_on_failure(raw_file, details, log)
+
+
 def run_ivl_measurement(
     pixel_id: str,
     output_dir: Path,
@@ -334,7 +353,7 @@ def run_ivl_measurement(
     measurement_started_monotonic = measurement_started_monotonic or time.monotonic()
     cycles_to_run = max(1, int(params.num_cycles))
     burned_confirmations_left = max(0, int(params.burned_confirmation_cycles))
-    with RawCsvWriter(raw_file, IVL_RAW_HEADERS) as raw_writer:
+    with ivl_tonghui_trace(raw_file, params, app_settings, log), RawCsvWriter(raw_file, IVL_RAW_HEADERS) as raw_writer:
         with open_smu(params.com_port, app_settings) as smu:
             cycle = 1
             while cycle <= cycles_to_run:

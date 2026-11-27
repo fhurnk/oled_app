@@ -6,6 +6,7 @@ import time
 from typing import Callable, Optional
 
 from .tonghui import TonghuiTH1992
+from .tonghui_trace import trace_tonghui
 
 
 def read_ossila_setting(smu, index: int, setting: str) -> Optional[int]:
@@ -92,8 +93,13 @@ def shutdown_smu_with_reconnect(
 ) -> bool:
     """Shut down an SMU, reopening its serial port if the active connection has failed."""
 
-    report = log or (lambda _message: None)
+    def report(message):
+        trace_tonghui(message)
+        if log:
+            log(message)
+
     if safe_shutdown_smu(smu):
+        trace_tonghui("SHUTDOWN: оба выхода выключены.")
         return True
 
     report("Аварийное выключение через текущее соединение SMU не удалось; переподключение к прибору.")

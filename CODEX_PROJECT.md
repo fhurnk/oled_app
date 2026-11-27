@@ -21,6 +21,10 @@ Build Xtralien commands one channel at a time because its dotted accessors mutat
 Confirmed Ossila devices that reject OSR reads keep their current ADC speed.
 Checkpoint 35 assembles fragmented TH1992 replies with a five-second measurement
 deadline and verifies shutdown on a fresh connection after a reply times out.
+Checkpoint 36 reads buffered TH1992 USB replies in chunks and verifies shutdown
+on a fresh connection after a failed write.
+Both IVL entrypoints retain a bounded TH1992 trace next to the raw CSV only
+when acquisition raises an exception.
 
 The active prerelease is `v2.0.1-alpha`. The v2 migration began with
 `v2.0.0-alpha`, based on stable `v1.9.1`. Advance the version only at the
