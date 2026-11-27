@@ -25,6 +25,10 @@ Checkpoint 36 reads buffered TH1992 USB replies in chunks and verifies shutdown
 on a fresh connection after a failed write.
 Both IVL entrypoints retain a bounded TH1992 trace next to the raw CSV only
 when acquisition raises an exception.
+Checkpoint 37 flags voltage collapse, a current jump to compliance, and
+loss of light as a potential IVL breakdown. The terminal sample is marked
+in raw CSV and excluded from plots. Both entrypoints use the existing
+burnout confirmation cycles.
 
 The active prerelease is `v2.0.1-alpha`. The v2 migration began with
 `v2.0.0-alpha`, based on stable `v1.9.1`. Advance the version only at the

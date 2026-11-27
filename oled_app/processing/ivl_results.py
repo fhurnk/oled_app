@@ -36,6 +36,7 @@ IVL_RAW_HEADERS = [
     "differential_voltage_V",
     "dI_dV_mS",
     "dV_dI_ohm",
+    "excluded_reason",
 ]
 
 IVL_WORKBOOK_HEADERS = [
@@ -119,7 +120,9 @@ def read_ivl_cycles_from_raw_csv(raw_csv_path: Path, params: Any) -> Dict[int, L
     cycles: Dict[int, List[Dict[str, Any]]] = {}
     for row in read_csv_dicts(raw_csv_path):
         cycle_number = _int_or_default(row.get("cycle"), 1)
-        cycles.setdefault(cycle_number, []).append(raw_row_to_workbook_point(row, params))
+        points = cycles.setdefault(cycle_number, [])
+        if not row.get("excluded_reason"):
+            points.append(raw_row_to_workbook_point(row, params))
     for points in cycles.values():
         points.sort(key=lambda item: int(item.get("Point") or 0))
     return cycles
@@ -184,8 +187,10 @@ def describe_ivl_first_measurement(cycles: List[Dict[str, Any]]) -> str:
         return f"Светодиод сгорел/пробился на цикле {cycle_number} ВАЯХ"
 
     first = str(cycles[0].get("status", "") or "").upper()
-    if first == "BURNED" and final_ivl_status(cycles) == "WORKING":
-        return "Превышение тока не подтвердилось: на контрольном цикле светодиод рабочий"
+    if final_ivl_status(cycles) == "WORKING" and any(
+        str(cycle.get("status") or "").upper() == "BURNED" for cycle in cycles[:-1]
+    ):
+        return "На контрольном цикле свечение восстановилось. Пробой не подтвердился"
     if first == "WORKING":
         return "На первом промере светодиод рабочий"
     if first == "NONWORKING":

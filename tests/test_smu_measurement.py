@@ -4,11 +4,13 @@ from collections import deque
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import csv
 import socket
 import time
 import unittest
 from unittest.mock import Mock, patch
 
+from openpyxl import load_workbook
 from xtralien import Device as XtralienDevice
 
 from oled_app.hardware.auto_com import effective_com_port
@@ -186,6 +188,86 @@ class TestSmuMeasurement(unittest.TestCase):
                 result = run_ivl_measurement("success", output, params, log, th_settings())
             self.assertTrue(result["file"].exists())
             self.assertEqual(list(output.rglob("*.th1992.log")), files)
+
+    def test_ivl_voltage_collapse_excludes_point_and_confirms_breakdown(self):
+        working = [
+            b"2.44,0.000098,-0.5,-3.28e-7\n",
+            b"2.46,0.000114,-0.5,-3.51e-7\n",
+            b"2.48,0.0099,-0.5,-4.18e-7\n",
+            b"2.49,0.01,-0.5,-4.75e-7\n",
+        ]
+        breakdown = working[:2] + [
+            b"2.48,0.000255,-0.5,2.49e-10\n",
+            b"0.5417409,0.01,-0.5,-1.99e-10\n",
+        ]
+        cases = [
+            ("Tkinter", [b"0.54,0.01,-0.5,0\n"], "BURNED"),
+            ("WebView2", working, "WORKING"),
+        ]
+        for entrypoint, confirmation, expected in cases:
+            with self.subTest(entrypoint=entrypoint), TemporaryDirectory() as folder:
+                instrument = TonghuiSerial()
+                replies = iter(working + breakdown + confirmation)
+                write = instrument.write
+
+                def respond(data):
+                    if data == b":MEAS? (@1,2)\n":
+                        instrument.measurement_chunks = [next(replies)]
+                    return write(data)
+
+                settings = th_settings()
+                settings["ivl_advanced"]["burnout_current_threshold_mA"] = 13
+                sweep = {
+                    "sweep_start": 2.44, "sweep_end": 2.5, "sweep_increment": 0.02,
+                    "sweep_time_per_point": 0, "num_cycles": 2, "delay_between_cycles": 0,
+                    "photodiode_threshold_uA": 0.1, "working_confirmation_points": 1,
+                    "burned_confirmation_cycles": 1,
+                }
+                with patch.object(instrument, "write", side_effect=respond), patch(
+                    "serial.Serial", return_value=instrument
+                ), patch("oled_v2.ivl.load_app_settings", return_value=settings), patch(
+                    "oled_v2.measurement_hardware.load_app_settings", return_value=settings
+                ):
+                    if entrypoint == "Tkinter":
+                        params = IVLParams(com_port="COM12", burnout_current_threshold_mA=13, **sweep)
+                        progress = Mock()
+                        result = run_ivl_measurement(
+                            "pixel", Path(folder), params, Mock(), settings, progress_callback=progress
+                        )
+                        raw = Path(result["raw_file"])
+                    else:
+                        controller = IvlController(Path(folder), allow_real=True)
+                        self.addCleanup(controller.shutdown)
+                        with patch.object(controller, "_point", wraps=controller._point) as progress:
+                            controller.start(sweep)
+                            deadline = time.monotonic() + 5
+                            while controller.snapshot()["active"] and time.monotonic() < deadline:
+                                time.sleep(0.02)
+                            state = controller.snapshot()
+                            self.assertEqual(state["status"], "completed", state.get("error"))
+                            self.assertTrue(state["safe_shutdown_confirmed"])
+                            result = state["result"]
+                            raw = Path(state["raw_file"])
+
+                self.assertEqual(result["status"], expected)
+                self.assertIn("цикле 2" if expected == "BURNED" else "контрольном цикле", result["ivl_diagnosis"])
+                self.assertEqual([call.args[1]["Point"] for call in progress.call_args_list if call.args[0] == 2], [1, 2, 3])
+                self.assertEqual(instrument.values[":OUTP1:STAT"], "OFF")
+                self.assertEqual(instrument.values[":OUTP2:STAT"], "OFF")
+                with raw.open(encoding="utf-8", newline="") as stream:
+                    rows = list(csv.DictReader(stream))
+                excluded = [row for row in rows if row["excluded_reason"]]
+                self.assertEqual([(row["cycle"], row["point"]) for row in excluded], [("2", "4")])
+                self.assertAlmostEqual(float(excluded[0]["voltage_led_measured_V"]), 0.5417409)
+                workbook = load_workbook(result["file"], read_only=True)
+                try:
+                    self.assertIn("WORKING", workbook["Cycle_1"]["A1"].value)
+                    self.assertIn("BURNED", workbook["Cycle_2"]["A1"].value)
+                    self.assertEqual(workbook["Cycle_1"].max_row, 8)
+                    self.assertEqual(workbook["Cycle_2"].max_row, 7)
+                    self.assertIn("Cycle_3", workbook.sheetnames)
+                finally:
+                    workbook.close()
 
     def test_tonghui_output_error_reports_reply_without_repeating_command(self):
         instrument = TonghuiSerial()

@@ -158,6 +158,23 @@ def ivl_differential(previous, voltage_V: float, current_mA: float):
     return (old_v + voltage_V) / 2, conductance, resistance
 
 
+def breakdown_at_current_limit(data, voltage_V, current_mA, photo_uA, photo_threshold_uA):
+    if not data:
+        return False
+    previous = data[-1]
+    previous_voltage = abs(previous["Voltage OLED / LED measured (V)"])
+    previous_current = abs(previous["Current OLED / LED (mA)"])
+    # The light can disappear one point before the current reaches the limit.
+    recent_photo = max(row["Photodiode current (uA)"] for row in data[-2:])
+    return (
+        previous_voltage - abs(voltage_V) >= max(0.1, 0.1 * previous_voltage)
+        and abs(current_mA) >= 2 * previous_current
+        and recent_photo > 0
+        and recent_photo >= photo_threshold_uA
+        and photo_uA <= 0.2 * recent_photo
+    )
+
+
 def run_ivl_cycle(
     smu,
     pixel_id: str,
@@ -181,6 +198,7 @@ def run_ivl_cycle(
     current_limit_reached = False
     current_limit_elapsed_s: Optional[float] = None
     current_limit_point: Optional[int] = None
+    breakdown_description = None
 
     voltage_values = np.arange(
         params.sweep_start,
@@ -219,6 +237,13 @@ def run_ivl_cycle(
         limit_hit = at_current_limit(smu, current_led_mA, params.current_limit_mA)
         if limit_hit:
             smu.smu1.set.voltage(0, response=0)
+            if breakdown_at_current_limit(
+                data, voltage_led, current_led_mA, current_pd_uA, params.photodiode_threshold_uA
+            ):
+                breakdown_description = (
+                    f"Признаки пробоя: при заданных {set_v:g} В напряжение упало до "
+                    f"{voltage_led:.3f} В, ток достиг {current_led_mA:.3f} мА, свечение пропало."
+                )
         midpoint, conductance, resistance = ivl_differential(
             previous if not limit_hit else None, voltage_led, current_led_mA
         )
@@ -261,11 +286,13 @@ def run_ivl_cycle(
                     "differential_voltage_V": midpoint,
                     "dI_dV_mS": conductance,
                     "dV_dI_ohm": resistance,
+                    "excluded_reason": "breakdown_at_current_limit" if breakdown_description else "",
                 }
             )
-        data.append(point_row)
-        if progress_callback is not None:
-            progress_callback(cycle_number, point_row)
+        if not breakdown_description:
+            data.append(point_row)
+            if progress_callback is not None:
+                progress_callback(cycle_number, point_row)
 
         if idx == 1 or idx % 25 == 0:
             log(f"  {idx}/{len(voltage_values)}: V={voltage_led:.3f} В, I={current_led_mA:.3f} мА, PD={current_pd_uA:.3f} мкА")
@@ -279,8 +306,9 @@ def run_ivl_cycle(
 
     if not safe_shutdown_smu(smu):
         raise RuntimeError("Не удалось подтвердить выключение SMU после цикла ВАЯХ.")
-    if len(data) > 1:
-        mean_interval = (last_sample_at - first_sample_at) / (len(data) - 1)
+    samples = len(data) + int(breakdown_description is not None)
+    if samples > 1:
+        mean_interval = (last_sample_at - first_sample_at) / (samples - 1)
         log(f"  Фактический средний интервал: {mean_interval:.4f} с/точку.")
 
     max_photo = max([row["Photodiode current (uA)"] for row in data], default=0.0)
@@ -292,6 +320,10 @@ def run_ivl_cycle(
         params,
         data,
     )
+    if breakdown_description:
+        status, status_desc = "BURNED", breakdown_description
+        max_current = max(max_current, abs(current_led_mA))
+        log(f"  {breakdown_description} Точка исключена из графиков.")
     opening = detect_opening_voltage(
         data,
         params.opening_photodiode_threshold_uA,
