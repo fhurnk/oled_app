@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { cancelGuidedCamera, continueGuidedCamera, fetchGuidedCameraState, finishGuidedCamera, prepareGuidedCamera, fetchIvlState, preflightIvl, startIvl, stopIvl, fetchSeriesState, decideIvlOpening, decideIvlQueue, type ActiveSeries, type GuidedCameraState, type IvlTarget, type IvlState, type IvlPreflight } from "./api";
-import { Button, Notice, Panel } from "./design-system/components";
+import { cancelGuidedCamera, continueGuidedCamera, fetchGuidedCameraState, finishGuidedCamera, prepareGuidedCamera, fetchIvlState, preflightIvl, startIvl, stopIvl, fetchSeriesState, decideIvlOpening, decideIvlQueue, retryIvlCycle, type ActiveSeries, type GuidedCameraState, type IvlTarget, type IvlState, type IvlPreflight } from "./api";
+import { Button, Dialog, Notice, Panel } from "./design-system/components";
 import GuidedCameraPanel from "./GuidedCameraPanel";
 import LivePocChart, { type IvChartMode } from "./LivePocChart";
 
@@ -19,7 +19,7 @@ const fields: [string, string][] = [
 const labels: Record<string, string> = {idle: "Ожидание", running: "Измерение",
   processing: "Обработка Excel", stop_requested: "Остановка", stopped: "Остановлено",
   completed: "Завершено", failed: "Ошибка", awaiting_opening: "Нужно напряжение открытия",
-  awaiting_queue_decision: "Нужно решение по контакту"};
+  awaiting_queue_decision: "Нужно решение по контакту", awaiting_cycle_retry: "Сбой связи с TH1992"};
 
 export default function IvlWorkspace({initialTarget = null, guidedCamera = false}: {initialTarget?: IvlTarget | null; guidedCamera?: boolean}) {
   const [target, setTarget] = useState<IvlTarget | null>(initialTarget);
@@ -82,7 +82,7 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
     void fetchSeriesState().then((current) => setSeries(current.active)).catch(() => undefined);
   }, [state?.status, state?.active]);
 
-  async function action(kind: "check" | "start" | "stop" | "retry" | "opening" | "skip_opening" | "queue_retry" | "queue_skip" | "queue_continue") {
+  async function action(kind: "check" | "start" | "stop" | "retry" | "cycle_retry" | "opening" | "skip_opening" | "queue_retry" | "queue_skip" | "queue_continue") {
     setBusy(true); setError("");
     try {
       if ((kind === "opening" || kind === "skip_opening") && state?.decision && state.run_id) {
@@ -93,6 +93,9 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
       else if (kind.startsWith("queue_") && state?.decision && state.run_id) {
         const queueAction = kind === "queue_retry" ? "retry" : kind === "queue_skip" ? "skip_substrate" : "continue";
         setState(await decideIvlQueue(state.run_id, state.decision.id, queueAction));
+      }
+      else if (kind === "cycle_retry" && state?.decision && state.run_id) {
+        setState(await retryIvlCycle(state.run_id, state.decision.id));
       }
       else if (kind === "retry" && state?.params) {
         setTarget(state.target ?? null);
@@ -133,6 +136,7 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
   const [chartMode, setChartMode] = useState<IvChartMode>("currents");
   const points = state?.points ?? [];
   const pointInterval = points[points.length - 1]?.point_interval_s;
+  const failedCycle = state?.status === "awaiting_cycle_retry" && state.decision?.kind === "cycle_retry" ? state.decision : null;
 
   return <section className="ivl-workspace">
     {guidedCamera && <Notice tone="warning" title="Измерение с камерой">После проверки параметров кнопка запуска сначала сделает фото. Само измерение начнётся только после вашего подтверждения и будет записано на видео.</Notice>}
@@ -189,6 +193,16 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
         <Button disabled={busy || !connected} variant="danger" onClick={() => void action("stop")}>Остановить серию</Button>
       </div>
     </Panel>}
+    {failedCycle && <Dialog open title="Сбой связи с TH1992"
+      onClose={() => { if (!busy && connected) void action("stop"); }}
+      footer={<>
+        <Button disabled={busy || !connected} onClick={() => void action("stop")}>Остановить промер</Button>
+        <Button disabled={busy || !connected} variant="primary" onClick={() => void action("cycle_retry")}>Повторить цикл {failedCycle.cycle}</Button>
+      </>}>
+      <p>{failedCycle.pixel_id} · цикл {failedCycle.cycle}. Оба выхода отключены.</p>
+      <p>{failedCycle.message}</p>
+      <p>Повтор начнётся с первой точки этого цикла. Завершённые циклы сохранятся.</p>
+    </Dialog>}
     <Panel>
       <h2>{labels[state?.status ?? "idle"]}{state?.pixel_id ? ` · ${state.pixel_id}` : ""} · {state?.point_count ?? 0} точек</h2>
       <p>На графике цикл {state?.cycle ?? 1}. Всего завершённых циклов: {state?.result?.cycles ?? "—"}.</p>

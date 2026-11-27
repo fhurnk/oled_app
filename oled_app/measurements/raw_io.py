@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import csv
+import io
 import os
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from oled_app.constants import (
@@ -62,21 +64,60 @@ class RawCsvWriter:
     def __enter__(self) -> "RawCsvWriter":
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._file = self.path.open("w", encoding="utf-8", newline="")
-        self._writer = csv.DictWriter(
-            self._file,
-            fieldnames=self.fieldnames,
-            extrasaction="ignore",
-            lineterminator="\n",
-        )
+        self._writer = self._dict_writer(self._file)
         self._writer.writeheader()
         self.flush()
         return self
 
+    def _dict_writer(self, stream):
+        return csv.DictWriter(
+            stream,
+            fieldnames=self.fieldnames,
+            extrasaction="ignore",
+            lineterminator="\n",
+        )
+
+    def _format_row(self, row):
+        return {key: csv_value(row.get(key)) for key in self.fieldnames}
+
     def writerow(self, row: Mapping[str, Any]) -> None:
         if self._writer is None:
             raise RuntimeError("RawCsvWriter is not open")
-        self._writer.writerow({key: csv_value(row.get(key)) for key in self.fieldnames})
+        self._writer.writerow(self._format_row(row))
         self.flush()
+
+    def checkpoint(self) -> int:
+        self.flush()
+        return self._file.buffer.tell()
+
+    def replace_tail(self, offset: int, rows: Iterable[Mapping[str, Any]]) -> None:
+        """Commit a successful retry while retaining the old CSV if writing fails."""
+        self.flush()
+        tail = io.StringIO(newline="")
+        self._dict_writer(tail).writerows(self._format_row(row) for row in rows)
+        with NamedTemporaryFile(dir=self.path.parent, delete=False) as temp:
+            temporary_path = Path(temp.name)
+            try:
+                with self.path.open("rb") as original:
+                    remaining = offset
+                    while remaining:
+                        block = original.read(min(remaining, 1024 * 1024))
+                        if not block:
+                            raise OSError("Raw CSV ended before the saved checkpoint.")
+                        temp.write(block)
+                        remaining -= len(block)
+                temp.write(tail.getvalue().encode("utf-8"))
+                temp.flush()
+                if self.fsync:
+                    os.fsync(temp.fileno())
+                temp.close()
+                self.close()
+                os.replace(temporary_path, self.path)
+                self._file = self.path.open("a", encoding="utf-8", newline="")
+                self._writer = self._dict_writer(self._file)
+            finally:
+                temp.close()
+                temporary_path.unlink(missing_ok=True)
 
     def writerows(self, rows: Iterable[Mapping[str, Any]]) -> None:
         for row in rows:

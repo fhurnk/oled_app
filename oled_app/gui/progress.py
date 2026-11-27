@@ -107,17 +107,20 @@ class IVLProgressWindow:
         self._redraw_plot()
         self._safe_update()
 
+    def reset_cycle(self, cycle_number: int) -> None:
+        self.current_cycle = cycle_number
+        self.points = []
+        self.differential_points = []
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+
     def add_point(self, cycle_number: int, row: Dict[str, Any]) -> None:
         if self.closed:
             return
         if self.stop_requested:
             raise MeasurementStopped("Измерение остановлено пользователем")
         if cycle_number != self.current_cycle:
-            self.current_cycle = cycle_number
-            self.points = []
-            self.differential_points = []
-            for item in self.tree.get_children():
-                self.tree.delete(item)
+            self.reset_cycle(cycle_number)
         v = float(row.get("Voltage OLED / LED measured (V)", row.get("Voltage set (V)", 0.0)) or 0.0)
         i = float(row.get("Current OLED / LED (mA)", 0.0) or 0.0)
         pd = float(row.get("Photodiode current (uA)", 0.0) or 0.0)

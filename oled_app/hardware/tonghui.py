@@ -18,6 +18,10 @@ _QUERY_TIMEOUT_S = 3.0
 _MEASUREMENT_TIMEOUT_S = 5.0
 
 
+class TonghuiConnectionError(OSError):
+    """The connection failed while reading or writing a command."""
+
+
 def _read_serial_chunk(stream) -> bytes:
     # Read buffered bytes together. On Windows, every read() checks COM status.
     size = min(stream.in_waiting, _MAX_REPLY_BYTES)
@@ -95,10 +99,10 @@ class TonghuiTH1992:
         except OSError as exc:
             self._reply_desynchronized = True
             trace_tonghui(f"WRITE ERROR {self._address} ({command}): {exc!r}")
-            raise OSError(f"TH1992 ({self._address}): сбой отправки {command}. {exc}") from exc
+            raise TonghuiConnectionError(f"TH1992 ({self._address}): сбой отправки {command}. {exc}") from exc
         if written is not None and written != len(data):
             self._reply_desynchronized = True
-            raise OSError(f"TH1992: неполная отправка команды {command}")
+            raise TonghuiConnectionError(f"TH1992: неполная отправка команды {command}")
 
     def query(self, command: str, *, timeout: float = _QUERY_TIMEOUT_S) -> str:
         if self._reply_desynchronized:
@@ -127,7 +131,7 @@ class TonghuiTH1992:
             except OSError as exc:
                 self._reply_desynchronized = True
                 trace_tonghui(f"READ ERROR {self._address} ({command}), partial={line[:128]!r}: {exc!r}")
-                raise OSError(f"TH1992 ({self._address}): сбой чтения ответа на {command}. {exc}") from exc
+                raise TonghuiConnectionError(f"TH1992 ({self._address}): сбой чтения ответа на {command}. {exc}") from exc
 
     def configure(self, current_limit_mA: float, photodiode_limit_uA: float, nplc: float) -> None:
         if not (0 < current_limit_mA <= 3030 and 0 < photodiode_limit_uA <= 3_030_000):

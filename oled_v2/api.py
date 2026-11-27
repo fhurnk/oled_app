@@ -823,6 +823,14 @@ def create_app(
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    @app.post("/api/ivl/cycle-retry")
+    async def ivl_cycle_retry(payload: dict = Body(...),
+                              _client_id: str = Depends(require_controller)) -> dict:
+        try:
+            return ivl_controller.decide_cycle_retry(payload)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @app.post("/api/ivl/stop")
     async def ivl_stop(_client_id: str = Depends(require_controller)) -> dict:
         return ivl_controller.stop()

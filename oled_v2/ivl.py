@@ -7,9 +7,8 @@ import threading
 import time
 from uuid import uuid4
 
-from oled_app.hardware import prepare_hardware_environment, shutdown_smu_with_reconnect
-from oled_app.hardware.smu import open_smu
-from oled_app.measurements.ivl import IVLParams, MeasurementStopped, ivl_tonghui_trace, run_ivl_cycle
+from oled_app.hardware import prepare_hardware_environment
+from oled_app.measurements.ivl import IVLParams, MeasurementStopped, acquire_ivl_cycles, ivl_tonghui_trace
 from oled_app.measurements.raw_io import RawCsvWriter, raw_csv_path
 from oled_app.series.paths import ensure_measurement_folder
 from oled_app.processing.ivl_preview import create_ivl_thumbnail, ivl_thumbnail_path
@@ -217,6 +216,38 @@ class IvlController:
             self._decision_ready.set()
             return self.snapshot()
 
+    def decide_cycle_retry(self, payload):
+        with self._lock:
+            decision = self._state.get("decision")
+            if (not decision or decision["kind"] != "cycle_retry"
+                    or self._state["status"] != "awaiting_cycle_retry"
+                    or payload.get("run_id") != self._state["run_id"]
+                    or payload.get("decision_id") != decision["id"]):
+                raise RuntimeError("Запрос повтора устарел или уже обработан.")
+            if self._state["cycle"] == decision["cycle"]:
+                self._state["point_count"] -= len(self._state["points"])
+            self._state.update(cycle=decision["cycle"], points=[], decision=None, status="running")
+            self._decision_ready.set()
+            return self.snapshot()
+
+    def _retry_cycle(self, cycle, error):
+        with self._lock:
+            if self._stop.is_set():
+                return False
+            self._decision_ready.clear()
+            self._state.update(status="awaiting_cycle_retry", decision={
+                "id": uuid4().hex, "kind": "cycle_retry", "cycle": cycle,
+                "pixel_id": self._state["pixel_id"], "message": str(error),
+            })
+        while not self._decision_ready.wait(0.1):
+            if self._stop.is_set():
+                return False
+        return not self._stop.is_set()
+
+    def _report_shutdown(self, confirmed):
+        with self._lock:
+            self._state["safe_shutdown_confirmed"] = confirmed
+
     def _opening_voltage(self, result):
         with self._lock:
             self._decision_ready.clear()
@@ -405,41 +436,13 @@ class IvlController:
         with self._lock:
             self._state["output_folder"] = str(folder)
             self._state["raw_file"] = str(raw)
-        cycles = []
-        cycles_to_run = params.num_cycles
-        confirmations_left = params.burned_confirmation_cycles
         started = time.monotonic()
-        confirmed = None
         with ivl_tonghui_trace(raw, params, settings, self._log), RawCsvWriter(raw, IVL_RAW_HEADERS) as writer:
-            with open_smu(params.com_port, settings) as smu:
-                try:
-                    cycle_number = 1
-                    while cycle_number <= cycles_to_run:
-                        if self._stop.is_set():
-                            raise MeasurementStopped()
-                        cycle = run_ivl_cycle(
-                            smu, pixel_id, cycle_number, params, self._log,
-                            progress_callback=self._point, raw_writer=writer,
-                            measurement_started_monotonic=started,
-                            app_settings=settings,
-                        )
-                        cycles.append(cycle)
-                        if cycle["status"] == "BURNED" and confirmations_left > 0:
-                            confirmations_left -= 1
-                            cycles_to_run = max(cycles_to_run, cycle_number + 1)
-                            self._log("Проверка пробоя: дополнительный подтверждающий цикл.")
-                        elif cycle["status"] in {"BURNED", "NO_CONTACT", "NONWORKING"}:
-                            break
-                        if (cycle_number < cycles_to_run
-                                and self._stop.wait(params.delay_between_cycles)):
-                            raise MeasurementStopped()
-                        cycle_number += 1
-                finally:
-                    confirmed = shutdown_smu_with_reconnect(smu, params.com_port, log=self._log)
-                    with self._lock:
-                        self._state["safe_shutdown_confirmed"] = confirmed
-            if confirmed is not True:
-                raise RuntimeError("Отключение выходов SMU не подтверждено; запись в журнал отменена.")
+            cycles = acquire_ivl_cycles(
+                pixel_id, params, settings, self._log, writer, started,
+                progress_callback=self._point, retry_cycle=self._retry_cycle,
+                stopped=self._stop.is_set, wait=self._stop.wait, report_shutdown=self._report_shutdown,
+            )
         if self._stop.is_set():
             raise MeasurementStopped()
         with self._lock:

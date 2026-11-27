@@ -269,6 +269,65 @@ class TestSmuMeasurement(unittest.TestCase):
                 finally:
                     workbook.close()
 
+    def test_v2_can_repeat_only_the_interrupted_th1992_cycle(self):
+        original, recovery, retry = TonghuiSerial(), TonghuiSerial(), TonghuiSerial()
+        retry.measurement_chunks = [b"0.02,0.000001,-0.5,-1e-6\n"]
+        read = original.read
+
+        def fail_in_second_cycle(size):
+            if original.commands.count(":MEAS? (@1,2)") == 5:
+                raise OSError("ClearCommError failed (WinError 22)")
+            return read(size)
+
+        def read_rows(path):
+            with Path(path).open(encoding="utf-8", newline="") as stream:
+                return list(csv.DictReader(stream))
+
+        settings = th_settings()
+        settings["ivl_advanced"]["working_confirmation_points"] = 1
+        with TemporaryDirectory() as folder, patch.object(original, "read", side_effect=fail_in_second_cycle), patch(
+            "serial.Serial", side_effect=[original, recovery, retry]
+        ) as serial, patch("oled_v2.ivl.load_app_settings", return_value=settings), patch(
+            "oled_v2.measurement_hardware.load_app_settings", return_value=settings
+        ):
+            controller = IvlController(Path(folder), allow_real=True)
+            try:
+                controller.start({"sweep_end": 0.2, "sweep_increment": 0.1, "num_cycles": 3,
+                                  "sweep_time_per_point": 0, "delay_between_cycles": 0})
+                deadline = time.monotonic() + 5
+                state = controller.snapshot()
+                while state["active"] and not state["decision"] and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                    state = controller.snapshot()
+                self.assertEqual(state["status"], "awaiting_cycle_retry", state.get("error"))
+                self.assertEqual(state["decision"]["cycle"], 2)
+                self.assertTrue(state["safe_shutdown_confirmed"])
+                self.assertEqual(serial.call_count, 2)
+                self.assertEqual(recovery.values[":OUTP1:STAT"], "OFF")
+                self.assertEqual(recovery.values[":OUTP2:STAT"], "OFF")
+                before = read_rows(state["raw_file"])
+                self.assertEqual([row["cycle"] for row in before], ["1", "1", "1", "2"])
+                decision = {"run_id": state["run_id"], "decision_id": state["decision"]["id"]}
+                controller.decide_cycle_retry(decision)
+                with self.assertRaises(RuntimeError):
+                    controller.decide_cycle_retry(decision)
+                deadline = time.monotonic() + 5
+                while controller.snapshot()["active"] and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                state = controller.snapshot()
+                self.assertEqual(state["status"], "completed", state.get("error"))
+                self.assertEqual(state["point_count"], 9)
+                self.assertEqual(state["result"]["cycles"], 3)
+                after = read_rows(state["raw_file"])
+                self.assertEqual(after[:3], before[:3])
+                self.assertEqual([row["cycle"] for row in after], ["1"] * 3 + ["2"] * 3 + ["3"] * 3)
+                self.assertEqual([row["point"] for row in after], ["1", "2", "3"] * 3)
+                self.assertEqual(float(after[3]["voltage_led_measured_V"]), 0.02)
+                self.assertEqual(retry.commands.count(":MEAS? (@1,2)"), 6)
+                self.assertFalse(Path(state["raw_file"]).with_suffix(".th1992.log").exists())
+            finally:
+                controller.shutdown()
+
     def test_tonghui_output_error_reports_reply_without_repeating_command(self):
         instrument = TonghuiSerial()
         with patch("serial.Serial", return_value=instrument), open_smu("COM12", th_settings()) as smu:

@@ -611,7 +611,7 @@ export type IvlState = {
   params?: Record<string, number>; raw_file?: string; message?: string; instrument?: string;
   target?: IvlTarget | null; pixel_id?: string; cycle?: number; point_count?: number;
   queue?: IvlQueueState | null;
-  decision?: {id: string; kind: string; message: string; pixel_id?: string; actions?: string[]} | null;
+  decision?: {id: string; kind: string; message: string; pixel_id?: string; cycle?: number; actions?: string[]} | null;
   result: {file: string; status: string; opening_voltage: number | null;
     current_limit_reached: boolean; journaled: boolean; cycles: number} | null;
 };
@@ -626,6 +626,8 @@ export const decideIvlOpening = (run_id: string, decision_id: string, value: num
   requestJson<IvlState>("/api/ivl/opening", {method: "POST", body: JSON.stringify({run_id, decision_id, value})});
 export const decideIvlQueue = (run_id: string, decision_id: string, action: "retry" | "skip_substrate" | "continue") =>
   requestJson<IvlState>("/api/ivl/queue-decision", {method: "POST", body: JSON.stringify({run_id, decision_id, action})});
+export const retryIvlCycle = (run_id: string, decision_id: string) =>
+  requestJson<IvlState>("/api/ivl/cycle-retry", {method: "POST", body: JSON.stringify({run_id, decision_id})});
 
 export type SpectrumTarget = {series_path: string; pixel_id: string};
 export type SpectrumQueueInput = {series_path: string; start_pixel: string; scope: "substrate" | "priority"; queued_only: boolean};

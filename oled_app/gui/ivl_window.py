@@ -204,6 +204,24 @@ def measure_one_ivl(app, pixel_id: str, params: IVLParams, return_to_menu: bool 
     )
     progress = IVLProgressWindow(app, pixel_id, pixel_params)
     measurement_session = app.begin_measurement_session("IVL", pixel_id)
+
+    def retry_cycle(cycle_number: int, error: OSError) -> bool:
+        if progress.stop_requested:
+            return False
+        progress.set_status(f"Пиксель {pixel_id}: сбой связи в цикле {cycle_number}")
+        repeat = messagebox.askretrycancel(
+            "Сбой связи с TH1992",
+            f"Пиксель {pixel_id}, цикл {cycle_number}. Оба выхода отключены.\n\n"
+            f"{error}\n\nПовторить цикл {cycle_number} с начала? Завершённые циклы сохранятся.",
+            parent=progress.win,
+            default=messagebox.CANCEL,
+        )
+        if repeat and not progress.stop_requested:
+            progress.reset_cycle(cycle_number)
+            progress.set_status(f"Пиксель {pixel_id}: повтор цикла {cycle_number}")
+            return not progress.stop_requested
+        return False
+
     try:
         progress.set_status(f"Пиксель {pixel_id}: идет съемка ВАЯХ")
         result = run_ivl_measurement(
@@ -214,6 +232,7 @@ def measure_one_ivl(app, pixel_id: str, params: IVLParams, return_to_menu: bool 
             app.app_settings,
             progress_callback=progress.add_point,
             measurement_started_monotonic=measurement_session["started_monotonic"],
+            retry_cycle=retry_cycle,
         )
         measurement_session["events"] = list(result.get("events") or [])
         progress.set_status(f"Пиксель {pixel_id}: измерение завершено, статус {result.get('status', '')}")

@@ -73,7 +73,7 @@ class IvlTests(unittest.TestCase):
         self.assertFalse(list(self.controller.output_root.rglob("*.xlsx")))
 
     def test_failure_still_shuts_down_device(self):
-        with patch("oled_v2.ivl.run_ivl_cycle", side_effect=RuntimeError("measurement failed")):
+        with patch("oled_app.measurements.ivl.run_ivl_cycle", side_effect=RuntimeError("measurement failed")):
             self.controller.start({})
             state = wait_terminal(self.controller)
         self.assertEqual(state["status"], "failed")

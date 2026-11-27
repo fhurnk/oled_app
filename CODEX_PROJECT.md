@@ -29,6 +29,9 @@ Checkpoint 37 flags voltage collapse, a current jump to compliance, and
 loss of light as a potential IVL breakdown. The terminal sample is marked
 in raw CSV and excluded from plots. Both entrypoints use the existing
 burnout confirmation cycles.
+Checkpoint 38 provides operator retry for a TH1992 I/O failure after
+confirmed shutdown. It repeats only the interrupted IVL cycle and replaces
+its CSV rows on success.
 
 The active prerelease is `v2.0.1-alpha`. The v2 migration began with
 `v2.0.0-alpha`, based on stable `v1.9.1`. Advance the version only at the

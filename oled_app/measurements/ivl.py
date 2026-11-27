@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -14,6 +14,7 @@ import numpy as np
 from oled_app.hardware import prepare_hardware_environment, safe_shutdown_smu, shutdown_smu_with_reconnect
 from oled_app.hardware.smu import current_limit_reached as at_current_limit
 from oled_app.hardware.smu import measure_pair, open_smu, start_voltage_measurement, uses_tonghui
+from oled_app.hardware.tonghui import TonghuiConnectionError
 from oled_app.hardware.tonghui_trace import keep_tonghui_trace_on_failure, trace_tonghui
 from oled_app.measurements.raw_io import RawCsvWriter, cleanup_raw_files, raw_csv_path
 from oled_app.processing.ivl_results import (
@@ -182,7 +183,7 @@ def run_ivl_cycle(
     params: IVLParams,
     log: Callable[[str], None],
     progress_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None,
-    raw_writer: Optional[RawCsvWriter] = None,
+    write_raw_row: Optional[Callable[[Dict[str, Any]], None]] = None,
     measurement_started_monotonic: Optional[float] = None,
     app_settings: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
@@ -268,8 +269,8 @@ def run_ivl_cycle(
             "dI/dV (mS)": conductance,
             "dV/dI (Ohm)": resistance,
         }
-        if raw_writer is not None:
-            raw_writer.writerow(
+        if write_raw_row is not None:
+            write_raw_row(
                 {
                     "cycle": cycle_number,
                     "point": idx,
@@ -364,6 +365,85 @@ def ivl_tonghui_trace(raw_file, params, settings, log):
     return keep_tonghui_trace_on_failure(raw_file, details, log)
 
 
+def acquire_ivl_cycles(
+    pixel_id, params, settings, log, raw_writer, started, *, progress_callback=None,
+    retry_cycle=None, stopped=None, wait=time.sleep, report_shutdown=None,
+):
+    cycles = []
+    cycles_to_run = max(1, int(params.num_cycles))
+    confirmations_left = max(0, int(params.burned_confirmation_cycles))
+
+    def confirm_shutdown(smu):
+        confirmed = shutdown_smu_with_reconnect(smu, params.com_port, log=log)
+        if report_shutdown is not None:
+            report_shutdown(confirmed)
+        if not confirmed:
+            raise RuntimeError("Не удалось подтвердить выключение SMU. Отключите выходы на приборе вручную.")
+
+    with ExitStack() as connection:
+        smu = connection.enter_context(open_smu(params.com_port, settings))
+        try:
+            cycle_number = 1
+            while cycle_number <= cycles_to_run:
+                checkpoint = raw_writer.checkpoint() if retry_cycle is not None else None
+                retry_rows = None
+                while True:
+                    if stopped is not None and stopped():
+                        raise MeasurementStopped("Измерение остановлено пользователем")
+                    if smu is None:
+                        try:
+                            smu = connection.enter_context(open_smu(params.com_port, settings))
+                        except OSError as exc:
+                            if not retry_cycle(cycle_number, exc):
+                                raise MeasurementStopped("Повтор цикла отменён пользователем") from exc
+                            continue
+                    if report_shutdown is not None:
+                        report_shutdown(None)
+                    try:
+                        cycle = run_ivl_cycle(
+                            smu, pixel_id, cycle_number, params, log,
+                            progress_callback=progress_callback,
+                            write_raw_row=raw_writer.writerow if retry_rows is None else retry_rows.append,
+                            measurement_started_monotonic=started, app_settings=settings,
+                        )
+                    except TonghuiConnectionError as exc:
+                        if retry_cycle is None:
+                            raise
+                        failed_device, smu = smu, None
+                        confirm_shutdown(failed_device)
+                        connection.close()
+                        log(f"ВАЯХ {pixel_id}, цикл {cycle_number}: {exc}")
+                        if not retry_cycle(cycle_number, exc):
+                            raise MeasurementStopped("Повтор цикла отменён пользователем") from exc
+                        retry_rows = []
+                        continue
+                    break
+
+                if report_shutdown is not None:
+                    report_shutdown(True)
+                if retry_rows is not None:
+                    raw_writer.replace_tail(checkpoint, retry_rows)
+                    log(f"ВАЯХ {pixel_id}: повтор цикла {cycle_number} сохранён.")
+                cycles.append(cycle)
+                if cycle["status"] == "BURNED" and confirmations_left > 0:
+                    confirmations_left -= 1
+                    cycles_to_run = max(cycles_to_run, cycle_number + 1)
+                    log("BURNED: запускается дополнительный подтверждающий цикл.")
+                elif cycle["status"] in {"BURNED", "NO_CONTACT", "NONWORKING"}:
+                    break
+                if cycle_number < cycles_to_run and wait(params.delay_between_cycles):
+                    raise MeasurementStopped("Измерение остановлено пользователем")
+                cycle_number += 1
+        except BaseException:
+            if smu is not None:
+                confirm_shutdown(smu)
+            raise
+        else:
+            if report_shutdown is not None:
+                confirm_shutdown(smu)
+    return cycles
+
+
 def run_ivl_measurement(
     pixel_id: str,
     output_dir: Path,
@@ -372,6 +452,7 @@ def run_ivl_measurement(
     app_settings: Optional[Dict[str, Any]] = None,
     progress_callback: Optional[Callable[[int, Dict[str, Any]], None]] = None,
     measurement_started_monotonic: Optional[float] = None,
+    retry_cycle: Optional[Callable[[int, OSError], bool]] = None,
 ) -> Dict[str, Any]:
     prepare_hardware_environment(pixel_id, app_settings, log)
 
@@ -381,41 +462,12 @@ def run_ivl_measurement(
     raw_file = raw_csv_path(output_dir, f"{file_stem}_raw.csv", app_settings)
     log(f"Raw CSV ВАЯХ: {raw_file}")
 
-    cycles: List[Dict[str, Any]] = []
     measurement_started_monotonic = measurement_started_monotonic or time.monotonic()
-    cycles_to_run = max(1, int(params.num_cycles))
-    burned_confirmations_left = max(0, int(params.burned_confirmation_cycles))
     with ivl_tonghui_trace(raw_file, params, app_settings, log), RawCsvWriter(raw_file, IVL_RAW_HEADERS) as raw_writer:
-        with open_smu(params.com_port, app_settings) as smu:
-            cycle = 1
-            while cycle <= cycles_to_run:
-                try:
-                    cycle_result = run_ivl_cycle(
-                        smu,
-                        pixel_id,
-                        cycle,
-                        params,
-                        log,
-                        progress_callback=progress_callback,
-                        raw_writer=raw_writer,
-                        measurement_started_monotonic=measurement_started_monotonic,
-                        app_settings=app_settings,
-                    )
-                except BaseException:
-                    if not shutdown_smu_with_reconnect(smu, params.com_port, log=log):
-                        raise RuntimeError("Не удалось подтвердить выключение SMU при остановке ВАЯХ.")
-                    raise
-                cycles.append(cycle_result)
-                if cycle_result["status"] == "BURNED" and burned_confirmations_left > 0:
-                    burned_confirmations_left -= 1
-                    cycles_to_run = max(cycles_to_run, cycle + 1)
-                    log("  BURNED: запускается дополнительный подтверждающий цикл.")
-                elif cycle_result["status"] in {"BURNED", "NO_CONTACT", "NONWORKING"}:
-                    log(f"  Дальнейшие циклы остановлены: {cycle_result['status']}")
-                    break
-                if cycle < cycles_to_run:
-                    time.sleep(params.delay_between_cycles)
-                cycle += 1
+        cycles = acquire_ivl_cycles(
+            pixel_id, params, app_settings, log, raw_writer, measurement_started_monotonic,
+            progress_callback=progress_callback, retry_cycle=retry_cycle,
+        )
 
     filename = build_ivl_workbook_from_raw_csv(raw_file, filename, pixel_id, params, cycles)
     thumbnail = create_ivl_thumbnail(

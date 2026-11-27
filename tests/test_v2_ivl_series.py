@@ -35,7 +35,7 @@ class IvlSeriesTests(unittest.TestCase):
             result["status"] = next(remaining)
             result["opening_voltage"] = None
             return result
-        return patch("oled_v2.ivl.run_ivl_cycle", side_effect=measure)
+        return patch("oled_app.measurements.ivl.run_ivl_cycle", side_effect=measure)
 
     def wait_decision(self):
         deadline = time.monotonic() + 5
@@ -171,7 +171,7 @@ class IvlSeriesTests(unittest.TestCase):
         self.assertIsNone(state["result"]["opening_voltage"])
 
     def test_unconfirmed_shutdown_never_journals_success(self):
-        with patch("oled_v2.ivl.shutdown_smu_with_reconnect", return_value=False):
+        with patch("oled_app.measurements.ivl.shutdown_smu_with_reconnect", return_value=False):
             self.controller.start(self.input)
             state = wait_terminal(self.controller)
         self.assertEqual(state["status"], "failed")
