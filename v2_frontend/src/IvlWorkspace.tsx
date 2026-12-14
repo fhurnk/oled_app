@@ -1,3 +1,4 @@
+import { decimalValue } from "./decimal";
 import { useEffect, useState } from "react";
 import { cancelGuidedCamera, continueGuidedCamera, fetchGuidedCameraState, finishGuidedCamera, prepareGuidedCamera, fetchIvlState, preflightIvl, startIvl, stopIvl, fetchSeriesState, decideIvlOpening, decideIvlQueue, retryIvlCycle, type ActiveSeries, type GuidedCameraState, type IvlTarget, type IvlState, type IvlPreflight } from "./api";
 import { Button, Dialog, Notice, Panel } from "./design-system/components";
@@ -86,8 +87,8 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
     setBusy(true); setError("");
     try {
       if ((kind === "opening" || kind === "skip_opening") && state?.decision && state.run_id) {
-        if (kind === "opening" && (!opening.trim() || !Number.isFinite(Number(opening)))) throw new Error("Введите напряжение открытия.");
-        setState(await decideIvlOpening(state.run_id, state.decision.id, kind === "opening" ? Number(opening) : null));
+        if (kind === "opening" && (!opening.trim() || !Number.isFinite(decimalValue(opening)))) throw new Error("Введите напряжение открытия.");
+        setState(await decideIvlOpening(state.run_id, state.decision.id, kind === "opening" ? decimalValue(opening) : null));
         setOpening("");
       }
       else if (kind.startsWith("queue_") && state?.decision && state.run_id) {
@@ -112,10 +113,10 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
       }
       else {
         setPreflight(null);
-        if (Object.values(values).some((value) => !value.trim() || !Number.isFinite(Number(value)))) throw new Error("Заполните все поля числами.");
+        if (Object.values(values).some((value) => !value.trim() || !Number.isFinite(decimalValue(value)))) throw new Error("Заполните все поля числами.");
         if (seriesMode && !target) throw new Error("Для очереди выберите стартовый пиксель серии.");
         const queue = seriesMode && target ? {series_path: target.series_path, start_pixel: target.pixel_id, skip_nonworking: skipNonworking} : null;
-        setPreflight(await preflightIvl({...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, Number(v)])), target: seriesMode ? null : target, queue}));
+        setPreflight(await preflightIvl({...Object.fromEntries(Object.entries(values).map(([k, v]) => [k, decimalValue(v)])), target: seriesMode ? null : target, queue}));
       }
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }
@@ -163,7 +164,7 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
       {target && <p>Серия: {target.series_path}</p>}
       {!series && <p>Чтобы выбрать пиксель серии, откройте её в разделе «Серия».</p>}
       <fieldset className="ivl-fields" disabled={busy || Boolean(state?.active) || guidedActive}>
-        {fields.map(([key, label]) => <label key={key}>{label}<input type="number" step={key.endsWith("points") ? "1" : "any"} value={state?.active && state.params ? String(state.params[key]) : values[key] ?? ""} onChange={(event) => { setValues({...values, [key]: event.target.value}); setPreflight(null); }} /></label>)}
+        {fields.map(([key, label]) => <label key={key}>{label}<input {...(key.endsWith("_points") || key.endsWith("_cycles") ? {type: "number", step: 1} : {type: "text", inputMode: "decimal" as const})} value={state?.active && state.params ? String(state.params[key]) : values[key] ?? ""} onChange={(event) => { setValues({...values, [key]: event.target.value}); setPreflight(null); }} /></label>)}
       </fieldset>
       <div className="ivl-actions">
         <Button disabled={busy || !connected || !Object.keys(values).length || state?.active || guidedActive} onClick={() => void action("check")}>Проверить параметры</Button>
@@ -176,7 +177,7 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
     {state?.decision?.kind === "opening_voltage" && <Panel>
       <h2>Напряжение открытия · {state.pixel_id}</h2>
       <p>{state.decision.message} Выходы SMU отключены; значение сохраняется в журнале.</p>
-      <label>Напряжение открытия, В <input type="number" step="any" min="0" max="10" value={opening} onChange={(event) => setOpening(event.target.value)} /></label>
+      <label>Напряжение открытия, В <input type="text" inputMode="decimal" value={opening} onChange={(event) => setOpening(event.target.value)} /></label>
       <div className="ivl-actions">
         <Button disabled={busy || !connected} variant="primary" onClick={() => void action("opening")}>Сохранить напряжение</Button>
         <Button disabled={busy || !connected} onClick={() => void action("skip_opening")}>Сохранить без значения</Button>

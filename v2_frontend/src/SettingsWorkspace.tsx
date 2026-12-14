@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { decimalValue } from "./decimal";
+import { useCallback, useEffect, useState } from "react";
 
 import { type SettingsDocument, fetchSettings, saveSettings } from "./api";
 import { Button, Notice, Panel, SelectField, TextField } from "./design-system/components";
@@ -45,6 +46,7 @@ export default function SettingsWorkspace({ onSaved }: { onSaved: () => void }) 
   const [tab, setTab] = useState<Tab>("general");
   const [saved, setSaved] = useState<SettingsDocument | null>(null);
   const [draft, setDraft] = useState<SettingsDocument | null>(null);
+  const [edits, setEdits] = useState<Record<string, { section: Section; key: string; label: string; raw: string }>>({});
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -73,7 +75,7 @@ export default function SettingsWorkspace({ onSaved }: { onSaved: () => void }) 
     return () => controller.abort();
   }, [load]);
 
-  const dirty = useMemo(() => Boolean(saved && draft && JSON.stringify(saved) !== JSON.stringify(draft)), [draft, saved]);
+  const dirty = Object.keys(edits).length > 0 || Boolean(saved && draft && JSON.stringify(saved) !== JSON.stringify(draft));
 
   const updateTop = <K extends keyof SettingsDocument>(key: K, value: SettingsDocument[K]) => {
     setDraft((current) => current ? { ...current, [key]: value } : current);
@@ -88,11 +90,19 @@ export default function SettingsWorkspace({ onSaved }: { onSaved: () => void }) 
     setMessage("");
   };
 
-  const numberField = (section: Section, key: string, label: string, step = "any") => (
-    <TextField key={key} label={label} type="number" step={step}
-      value={String((draft?.[section] as Record<string, unknown> | undefined)?.[key] ?? "")}
-      onChange={(event) => updateNested(section, key, event.currentTarget.valueAsNumber)} />
-  );
+  const numberField = (section: Section, key: string, label: string, step = "any") => {
+    const id = section + "." + key;
+    const integer = step === "1" || key.endsWith("_points") || key.endsWith("_cycles") ||
+      ["photodiode_range", "max_iterations", "dark_spectrum_scans"].includes(key);
+    return <TextField key={id} label={label} type={integer ? "number" : "text"}
+      inputMode={integer ? "numeric" : "decimal"} step={integer ? 1 : undefined}
+      value={edits[id]?.raw ?? String((draft?.[section] as Record<string, unknown> | undefined)?.[key] ?? "")}
+      onChange={(event) => {
+        const raw = event.currentTarget.value;
+        setEdits((current) => ({...current, [id]: {section, key, label, raw}}));
+        setMessage("");
+      }} />;
+  };
 
   const check = (section: Section, key: string, label: string) => (
     <label className="settings-check" key={key}>
@@ -108,7 +118,14 @@ export default function SettingsWorkspace({ onSaved }: { onSaved: () => void }) 
     setError("");
     setMessage("");
     try {
-      const state = await saveSettings(draft);
+      const payload = clone(draft);
+      for (const {section, key, label, raw} of Object.values(edits)) {
+        const value = decimalValue(raw);
+        if (!Number.isFinite(value)) throw new Error(label + ": введите число.");
+        (payload[section] as Record<string, unknown>)[key] = value;
+      }
+      const state = await saveSettings(payload);
+      setEdits({});
       setSaved(clone(state.settings));
       setDraft(clone(state.settings));
       setPath(state.path);
@@ -209,7 +226,7 @@ export default function SettingsWorkspace({ onSaved }: { onSaved: () => void }) 
 
       <footer className="settings-footer">
         <div><strong>{dirty ? "Есть несохранённые изменения" : "Все изменения сохранены"}</strong><span>{path}</span></div>
-        <div><Button disabled={busy || !dirty} onClick={() => { if (saved) setDraft(clone(saved)); setError(""); setMessage("Изменения отменены без записи в файл."); }}>Отменить изменения</Button><Button disabled={busy || !dirty} onClick={() => void save()} variant="primary">{busy ? "Сохраняем…" : "Сохранить"}</Button></div>
+        <div><Button disabled={busy || !dirty} onClick={() => { if (saved) setDraft(clone(saved)); setEdits({}); setError(""); setMessage("Изменения отменены без записи в файл."); }}>Отменить изменения</Button><Button disabled={busy || !dirty} onClick={() => void save()} variant="primary">{busy ? "Сохраняем…" : "Сохранить"}</Button></div>
       </footer>
     </Panel>
   </div>;

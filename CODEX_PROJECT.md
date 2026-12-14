@@ -5,6 +5,7 @@ This file is written for Codex agents. Read it before editing the project.
 ## Current Version
 
 - Current app version: `v2.0.1-alpha`
+- Checkpoint 39: Settings and IVL use decimal.ts for comma and dot input.
 - Python source of truth: `APP_VERSION` in `oled_app/constants.py`
 - Human changelog: `CHANGELOG.md`
 - Version archive: `docs/versions/`

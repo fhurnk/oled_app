@@ -58,6 +58,20 @@ class V2SettingsServiceTests(unittest.TestCase):
         )
         self.assertEqual(len(self.saved), 1)
 
+    def test_fractional_thresholds_reach_ivl(self) -> None:
+        from oled_v2.ivl import validate_params
+
+        payload = self.service.state()["settings"]
+        payload["ivl_advanced"].update(opening_photodiode_threshold_uA=0.005,
+                                       photodiode_threshold_uA=0.0125)
+        self.service.update(payload)
+        with patch("oled_v2.ivl.load_app_settings", return_value=self.current):
+            params = validate_params({})
+            self.assertEqual(params.opening_photodiode_threshold_uA, 0.005)
+            self.assertEqual(params.photodiode_threshold_uA, 0.0125)
+            with self.assertRaises(ValueError):
+                validate_params({"opening_confirmation_points": 1.5})
+
     def test_invalid_update_does_not_write(self) -> None:
         payload = self.service.state()["settings"]
         payload["camera"]["port"] = 70000
