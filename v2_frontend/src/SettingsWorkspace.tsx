@@ -142,6 +142,7 @@ export default function SettingsWorkspace({ onSaved }: { onSaved: () => void }) 
     return <Notice title={error ? "Настройки недоступны" : "Загружаем настройки"} tone={error ? "danger" : "progress"}>{error || "Читаем локальный файл приложения…"}</Notice>;
   }
 
+  const tonghui = draft.hardware_mode === "real" && draft.smu_model === "Tonghui TH1992";
   return <div className="settings-workspace">
     <Panel className="settings-shell">
       <div className="settings-tabs" role="tablist" aria-label="Разделы настроек">
@@ -210,11 +211,11 @@ export default function SettingsWorkspace({ onSaved }: { onSaved: () => void }) 
           </div>
         </>}
 
-        {tab === "ivl" && <><header><p className="panel__eyebrow">Расширенные параметры</p><h2>ВАЯХ</h2></header><div className="settings-grid">{ivlFields.map(([key, label]) => numberField("ivl_advanced", key, label))}</div><div className="settings-checks">{check("ivl_advanced", "mark_current_limit_as_burnout", "Считать достижение ограничения тока пробоем")}</div></>}
+        {tab === "ivl" && <><header><p className="panel__eyebrow">Расширенные параметры</p><h2>ВАЯХ</h2></header><div className="settings-grid">{ivlFields.filter(([key]) => !tonghui || key !== "burnout_current_threshold_mA").map(([key, label]) => numberField("ivl_advanced", key, label))}</div>{tonghui ? <p>TH1992 завершает цикл на лимите тока. Без свечения с начала измерения пиксель считается нерабочим.</p> : <div className="settings-checks">{check("ivl_advanced", "mark_current_limit_as_burnout", "Считать достижение ограничения тока пробоем")}</div>}</>}
 
         {tab === "spectrum" && <>
           <header><p className="panel__eyebrow">Расширенные параметры</p><h2>Спектры</h2></header>
-          <div className="settings-grid">{spectrumFields.map(([key, label]) => numberField("spectrum_advanced", key, label))}<SelectField label="Область поиска пика" value={String(draft.spectrum_advanced.peak_search_mode_for_tint)} onChange={(event) => updateNested("spectrum_advanced", "peak_search_mode_for_tint", event.currentTarget.value)}><option value="auto">Автоматически</option><option value="visible">Видимый диапазон</option><option value="all">Весь диапазон</option></SelectField></div>
+          <div className="settings-grid">{tonghui && numberField("ivl_advanced", "burnout_current_threshold_mA", "Порог тока для спектров, мА")}{spectrumFields.map(([key, label]) => numberField("spectrum_advanced", key, label))}<SelectField label="Область поиска пика" value={String(draft.spectrum_advanced.peak_search_mode_for_tint)} onChange={(event) => updateNested("spectrum_advanced", "peak_search_mode_for_tint", event.currentTarget.value)}><option value="auto">Автоматически</option><option value="visible">Видимый диапазон</option><option value="all">Весь диапазон</option></SelectField></div>
           <div className="settings-checks">{spectrumChecks.map(([key, label]) => check("spectrum_advanced", key, label))}</div>
         </>}
 

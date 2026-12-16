@@ -200,6 +200,33 @@ class IvlSeriesTests(unittest.TestCase):
         self.assertEqual(state["queue"]["completed"], 2)
         self.assertEqual(state["queue"]["remaining"], 0)
         self.assertEqual(state["queue"]["attempts"], 2)
+        self.assertEqual(state["point_count"], 3)
+        self.assertEqual(len(state["points"]), 3)
+        self.assertEqual(len(self.service.state()["active"]["history"]), 2)
+
+    def test_real_queue_waits_between_pixels_and_can_stop(self):
+        ids = [p["pixel_id"] for p in self.service.state()["active"]["pixels"][-3:]]
+        # Only the operator gate treats this as hardware. The driver stays simulated.
+        with self.force_statuses(["NONWORKING", "NONWORKING"]), patch("oled_v2.ivl.is_real", return_value=True):
+            self.controller.start(self.queue_input(ids[0]))
+            state = self.wait_decision()
+            self.assertTrue(state["safe_shutdown_confirmed"])
+            self.assertEqual(state["decision"]["kind"], "queue_next_pixel")
+            self.assertEqual(state["decision"]["pixel_id"], ids[1])
+            self.assertEqual(state["queue"]["attempts"], 1)
+            request = {"run_id": state["run_id"], "decision_id": state["decision"]["id"], "action": "continue"}
+            with self.assertRaises(ValueError):
+                self.controller.decide_queue({**request, "action": "retry"})
+            self.controller.decide_queue(request)
+            state = self.wait_decision()
+            self.assertEqual(state["decision"]["pixel_id"], ids[2])
+            self.assertEqual(state["point_count"], 3)
+            with self.assertRaises(RuntimeError):
+                self.controller.decide_queue(request)
+            self.controller.stop()
+            state = wait_terminal(self.controller)
+        self.assertEqual(state["status"], "stopped")
+        self.assertEqual(state["queue"]["completed_pixels"], ids[:2])
         self.assertEqual(len(self.service.state()["active"]["history"]), 2)
 
     def test_no_contact_can_skip_rest_of_current_substrate(self):
@@ -234,6 +261,7 @@ class IvlSeriesTests(unittest.TestCase):
         self.assertEqual(state["queue"]["completed"], 1)
         self.assertEqual(state["queue"]["attempts"], 2)
         self.assertEqual(len(state["queue"]["results"]), 2)
+        self.assertEqual(state["point_count"], 3)
         self.assertNotEqual(state["queue"]["results"][0]["file"],
                             state["queue"]["results"][1]["file"])
         self.assertEqual(len(self.service.state()["active"]["history"]), 2)

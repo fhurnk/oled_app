@@ -613,7 +613,7 @@ export type IvlState = {
   queue?: IvlQueueState | null;
   decision?: {id: string; kind: string; message: string; pixel_id?: string; cycle?: number; actions?: string[]} | null;
   result: {file: string; status: string; opening_voltage: number | null;
-    current_limit_reached: boolean; journaled: boolean; cycles: number} | null;
+    current_limit_reached: boolean; ivl_diagnosis: string; journaled: boolean; cycles: number} | null;
 };
 export type IvlPreflight = {params: Record<string, number>; output_root: string; note: string;
   target: IvlTarget | null; queue: IvlQueuePreview | null;

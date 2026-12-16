@@ -5,6 +5,8 @@ This file is written for Codex agents. Read it before editing the project.
 ## Current Version
 
 - Current app version: `v2.0.1-alpha`
+- Checkpoint 42 resets IVL point counts per pixel attempt and sorts series by deposition date, newest first. The date header reverses the order.
+- Checkpoint 40 waits for contact changes between real IVL pixels, separates TH1992 compliance from burnout and updates the live chart incrementally.
 - Checkpoint 39: Settings and IVL use decimal.ts for comma and dot input.
 - Python source of truth: `APP_VERSION` in `oled_app/constants.py`
 - Human changelog: `CHANGELOG.md`

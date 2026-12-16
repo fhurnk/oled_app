@@ -26,7 +26,10 @@ type ChartPoint = Pick<PocPoint, "voltage_measured_V" | "current_mA" | "photodio
   & Partial<Pick<IvlPoint, "differential_voltage_V" | "conductance_mS" | "resistance_ohm">>;
 export type IvChartMode = "currents" | "conductance_mS" | "resistance_ohm";
 
-function LivePocChart({ points, mode = "currents" }: { points: ChartPoint[]; mode?: IvChartMode }) {
+function LivePocChart({ points, mode = "currents", sweepId }: {
+  points: ChartPoint[]; mode?: IvChartMode; sweepId?: string;
+}) {
+  const previous = useRef<{ id?: string; mode: IvChartMode; count: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const differential = mode !== "currents";
   const label = mode === "conductance_mS" ? "dI/dV, мСм" : "dV/dI, Ом";
@@ -40,6 +43,7 @@ function LivePocChart({ points, mode = "currents" }: { points: ChartPoint[]; mod
     const resizeObserver = new ResizeObserver(() => chart.resize());
     resizeObserver.observe(containerRef.current);
     return () => {
+      previous.current = null;
       resizeObserver.disconnect();
       chart.dispose();
     };
@@ -53,8 +57,14 @@ function LivePocChart({ points, mode = "currents" }: { points: ChartPoint[]; mod
     if (!chart) {
       return;
     }
+    const last = previous.current;
+    const reset = !last || last.mode !== mode || last.id !== sweepId || points.length < last.count;
+    // IVL snapshots only append points during a sweep. Ignore unchanged polls.
+    if (sweepId != null && !reset && points.length === last.count) return;
     const option: ChartOption = {
-      animationDuration: 180,
+      animationDuration: 0,
+      animationDurationUpdate: reset ? 0 : 90,
+      animationEasingUpdate: "linear",
       color: [chartTheme.oled, chartTheme.photodiode],
       grid: { top: 42, right: 58, bottom: 42, left: 58 },
       legend: {
@@ -97,7 +107,7 @@ function LivePocChart({ points, mode = "currents" }: { points: ChartPoint[]; mod
       series: differential ? [{
         name: label,
         type: "line",
-        showSymbol: points.length < 45,
+        showSymbol: points.length < 3,
         symbolSize: 5,
         lineStyle: { width: 2 },
         data: points.map((point) => [
@@ -108,9 +118,8 @@ function LivePocChart({ points, mode = "currents" }: { points: ChartPoint[]; mod
         {
           name: "Ток OLED",
           type: "line",
-          showSymbol: points.length < 45,
+          showSymbol: points.length < 3,
           symbolSize: 5,
-          smooth: 0.18,
           lineStyle: { width: 2 },
           data: points.map((point) => [point.voltage_measured_V, point.current_mA])
         },
@@ -118,16 +127,16 @@ function LivePocChart({ points, mode = "currents" }: { points: ChartPoint[]; mod
           name: "Фототок",
           type: "line",
           yAxisIndex: 1,
-          showSymbol: points.length < 45,
+          showSymbol: points.length < 3,
           symbolSize: 5,
-          smooth: 0.18,
           lineStyle: { width: 2 },
           data: points.map((point) => [point.voltage_measured_V, point.photodiode_uA])
         }
       ]
     };
-    chart.setOption(option, { notMerge: true });
-  }, [points, mode, differential, label]);
+    chart.setOption(option, { notMerge: reset, lazyUpdate: true });
+    previous.current = { id: sweepId, mode, count: points.length };
+  }, [points, mode, differential, label, sweepId]);
 
   return (
     <div className="poc-chart-wrap">

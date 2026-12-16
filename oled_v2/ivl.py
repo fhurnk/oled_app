@@ -8,6 +8,7 @@ import time
 from uuid import uuid4
 
 from oled_app.hardware import prepare_hardware_environment
+from oled_app.hardware.smu import uses_tonghui
 from oled_app.measurements.ivl import IVLParams, MeasurementStopped, acquire_ivl_cycles, ivl_tonghui_trace
 from oled_app.measurements.raw_io import RawCsvWriter, raw_csv_path
 from oled_app.series.paths import ensure_measurement_folder
@@ -31,8 +32,15 @@ FIELDS = {
     "opening_photodiode_threshold_uA": (0, 1000),
     "working_confirmation_points": (0, 100), "opening_confirmation_points": (0, 100),
     "num_cycles": (1, 10), "delay_between_cycles": (0, 5),
-    "burned_confirmation_cycles": (0, 3), "burnout_current_threshold_mA": (0.01, 10),
+    "burned_confirmation_cycles": (0, 3), "burnout_current_threshold_mA": (0.000001, 10_000),
 }
+
+
+def public_params(params, settings):
+    values = {k: getattr(params, k) for k in FIELDS}
+    if uses_tonghui(settings):
+        values.pop("burnout_current_threshold_mA")
+    return values
 
 
 def default_params():
@@ -121,7 +129,7 @@ class IvlController:
         params, target, queue = self._prepare(payload)
         settings = hardware_settings(self.allow_real)
         instrument = hardware_label(settings)
-        return {"mode": settings["hardware_mode"], "params": {k: getattr(params, k) for k in FIELDS},
+        return {"mode": settings["hardware_mode"], "params": public_params(params, settings),
                 "target": {k: target[k] for k in ("series_path", "pixel_id")} if target else None,
                 "queue": self._queue_public(queue) if queue else None,
                 "output_root": (target or queue or {}).get("series_path", str(self.output_root)),
@@ -129,7 +137,9 @@ class IvlController:
                 "luminance_coefficient": params.luminance_cd_m2_per_uA,
                 "spectral_calibration": (params.luminance_calibration_model is not None
                                          if target else None if queue else False),
-                "note": (f"{instrument}. Очередь из {len(queue['targets'])} пикселей будет записана в журнал серии."
+                "note": (f"{instrument}. Первый пиксель {queue['targets'][0]['pixel_id']}. "
+                         f"Всего в очереди {len(queue['targets'])}."
+                         + (" Перед сменой пикселя потребуется подтверждение." if is_real(settings) else "")
                          if queue else f"{instrument}. Результат будет записан в журнал выбранной серии."
                          if target else f"{instrument}. Результат хранится отдельно от серий.")}
 
@@ -148,7 +158,7 @@ class IvlController:
                                         queue["targets"][0]["pixel_id"] if queue else ("IVL" if is_real(settings) else "SIM_IVL")),
                            "target": {k: target[k] for k in ("series_path", "pixel_id")} if target else None,
                            "cycle": 1, "point_count": 0, "decision": None,
-                           "params": {k: getattr(params, k) for k in FIELDS},
+                           "params": public_params(params, settings),
                            "queue": self._queue_state(queue) if queue else None}
             self._thread = threading.Thread(target=self._run, args=(params, target, queue, settings), daemon=True,
                                             name="oled-v2-ivl")
@@ -202,14 +212,14 @@ class IvlController:
     def decide_queue(self, payload):
         with self._lock:
             decision = self._state.get("decision")
-            if (not decision or decision.get("kind") != "queue_no_contact"
+            if (not decision or decision.get("kind") not in {"queue_no_contact", "queue_next_pixel"}
                     or self._state["status"] != "awaiting_queue_decision"
                     or payload.get("run_id") != self._state["run_id"]
                     or payload.get("decision_id") != decision["id"]):
                 raise RuntimeError("Запрос решения устарел или уже обработан.")
             action = payload.get("action")
-            if action not in {"retry", "skip_substrate", "continue"}:
-                raise ValueError("Действие должно быть retry, skip_substrate или continue.")
+            if action not in decision["actions"]:
+                raise ValueError("Недопустимое действие для текущего шага очереди.")
             self._decision_value = action
             self._state["decision"] = None
             self._state["status"] = "processing"
@@ -262,18 +272,25 @@ class IvlController:
         result["opening_voltage"] = self._decision_value
 
     def _queue_no_contact(self, pixel_id):
+        return self._queue_decision(
+            "queue_no_contact", pixel_id,
+            f"Для {pixel_id} нет контакта. Повторите пиксель, пропустите остаток "
+            "этой подложки или продолжите обычную очередь.",
+            ["retry", "skip_substrate", "continue"],
+        )
+
+    def _queue_decision(self, kind, pixel_id, message, actions):
         with self._lock:
+            if self._stop.is_set():
+                raise MeasurementStopped()
+            if self._state["safe_shutdown_confirmed"] is not True:
+                raise RuntimeError("Отключение выходов SMU не подтверждено.")
             self._decision_ready.clear()
             self._state["status"] = "awaiting_queue_decision"
             self._state["decision"] = {
                 "id": uuid4().hex,
-                "kind": "queue_no_contact",
-                "message": (
-                    f"Для {pixel_id} нет контакта. Повторите пиксель, пропустите остаток "
-                    "этой подложки или продолжите обычную очередь."
-                ),
-                "pixel_id": pixel_id,
-                "actions": ["retry", "skip_substrate", "continue"],
+                "kind": kind, "message": message,
+                "pixel_id": pixel_id, "actions": actions,
             }
         while not self._decision_ready.wait(0.1):
             if self._stop.is_set():
@@ -368,8 +385,8 @@ class IvlController:
                     status="running",
                     pixel_id=target["pixel_id"],
                     target={k: target[k] for k in ("series_path", "pixel_id")},
-                    points=[], cycle=1, result=None, safe_shutdown_confirmed=None,
-                    params={k: getattr(pixel_params, k) for k in FIELDS},
+                    points=[], point_count=0, cycle=1, result=None, safe_shutdown_confirmed=None,
+                    params=public_params(pixel_params, settings),
                 )
             result = self._measure_one(pixel_params, target, settings, private_folder, run_id)
             with self._lock:
@@ -413,6 +430,14 @@ class IvlController:
                 queue_state["completed"] = len(queue_state["completed_pixels"])
                 queue_state["remaining"] = len(targets) - index - 1
             index += 1
+            if index < len(targets) and is_real(settings):
+                next_id = targets[index]["pixel_id"]
+                self._queue_decision(
+                    "queue_next_pixel", next_id,
+                    f"Измерен {target['pixel_id']} ({result['status']}). "
+                    f"Переключите контакты на {next_id} и подтвердите запуск.",
+                    ["continue"],
+                )
         with self._lock:
             self._state["queue"]["current_pixel"] = None
             self._state["queue"]["remaining"] = 0

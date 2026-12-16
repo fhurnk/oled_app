@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 import threading
@@ -66,6 +67,24 @@ class V2SeriesServiceTests(unittest.TestCase):
         updated = self.service.update_active(updated_payload)
         self.assertEqual(updated["active"]["keyword"], "edited")
         self.assertEqual(len(updated["active"]["pixels"]), 48)
+
+    def test_list_orders_by_deposition_not_creation_and_keeps_undated_last(self):
+        for name, deposited, created in [
+            ("early", "2025-12-31", "31-12-2026 10:00:00"),
+            ("latest", "2026-02-01", "01-02-2026 10:00:00"),
+            ("legacy", "27.01.2026", "27-01-2026 10:00:00"),
+            ("missing", None, "30-12-2026 10:00:00"),
+            ("invalid", "2026-02-31", "29-12-2026 10:00:00"),
+        ]:
+            folder = self.root / name
+            folder.mkdir()
+            (folder / CONFIG_FILE).write_text(json.dumps({
+                "deposition_date": deposited, "created_at": created,
+            }), encoding="utf-8")
+        rows = self.service.state()["recent"]
+        self.assertEqual([row["folder_name"] for row in rows],
+                         ["latest", "legacy", "early", "invalid", "missing"])
+        self.assertEqual(rows[1]["deposition_date"], "2026-01-27")
 
     def test_spectrum_queue_supports_pixel_and_substrate_scope(self) -> None:
         state = self.service.create_series(series_payload(self.root))

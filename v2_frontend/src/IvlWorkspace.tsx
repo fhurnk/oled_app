@@ -20,7 +20,7 @@ const fields: [string, string][] = [
 const labels: Record<string, string> = {idle: "Ожидание", running: "Измерение",
   processing: "Обработка Excel", stop_requested: "Остановка", stopped: "Остановлено",
   completed: "Завершено", failed: "Ошибка", awaiting_opening: "Нужно напряжение открытия",
-  awaiting_queue_decision: "Нужно решение по контакту", awaiting_cycle_retry: "Сбой связи с TH1992"};
+  awaiting_queue_decision: "Ожидание оператора", awaiting_cycle_retry: "Сбой связи с TH1992"};
 
 export default function IvlWorkspace({initialTarget = null, guidedCamera = false}: {initialTarget?: IvlTarget | null; guidedCamera?: boolean}) {
   const [target, setTarget] = useState<IvlTarget | null>(initialTarget);
@@ -41,14 +41,16 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
     let timer = 0;
     let initialized = false;
     async function poll() {
+      let interval = 500;
       try {
         const next = await fetchIvlState();
         if (!disposed) {
           setState(next); setConnected(true);
+          if (next.status === "running") interval = 100;
           if (!initialized) {
             const initial = await preflightIvl({});
             if (disposed) return;
-            setValues(Object.fromEntries(Object.entries(next.params ?? initial.params).map(([k, v]) => [k, String(v)])));
+            setValues(Object.fromEntries(Object.entries(initial.params).map(([k, v]) => [k, String(next.params?.[k] ?? v)])));
             if (next.active) { setTarget(next.target ?? null); setSeriesMode(Boolean(next.queue)); }
             initialized = true;
           }
@@ -56,7 +58,7 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
       } catch {
         if (!disposed) setConnected(false);
       } finally {
-        if (!disposed) timer = window.setTimeout(poll, 500);
+        if (!disposed) timer = window.setTimeout(poll, interval);
       }
     }
     void poll();
@@ -164,7 +166,7 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
       {target && <p>Серия: {target.series_path}</p>}
       {!series && <p>Чтобы выбрать пиксель серии, откройте её в разделе «Серия».</p>}
       <fieldset className="ivl-fields" disabled={busy || Boolean(state?.active) || guidedActive}>
-        {fields.map(([key, label]) => <label key={key}>{label}<input {...(key.endsWith("_points") || key.endsWith("_cycles") ? {type: "number", step: 1} : {type: "text", inputMode: "decimal" as const})} value={state?.active && state.params ? String(state.params[key]) : values[key] ?? ""} onChange={(event) => { setValues({...values, [key]: event.target.value}); setPreflight(null); }} /></label>)}
+        {fields.filter(([key]) => key in values).map(([key, label]) => <label key={key}>{label}<input {...(key.endsWith("_points") || key.endsWith("_cycles") ? {type: "number", step: 1} : {type: "text", inputMode: "decimal" as const})} value={state?.active && state.params ? String(state.params[key]) : values[key] ?? ""} onChange={(event) => { setValues({...values, [key]: event.target.value}); setPreflight(null); }} /></label>)}
       </fieldset>
       <div className="ivl-actions">
         <Button disabled={busy || !connected || !Object.keys(values).length || state?.active || guidedActive} onClick={() => void action("check")}>Проверить параметры</Button>
@@ -194,6 +196,15 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
         <Button disabled={busy || !connected} variant="danger" onClick={() => void action("stop")}>Остановить серию</Button>
       </div>
     </Panel>}
+    {state?.decision?.kind === "queue_next_pixel" && <Dialog open title={"Следующий пиксель · " + state.decision.pixel_id}
+      onClose={() => { if (!busy && connected) void action("stop"); }}
+      footer={<>
+        <Button disabled={busy || !connected} onClick={() => void action("stop")}>Завершить серию</Button>
+        <Button disabled={busy || !connected} variant="primary" onClick={() => void action("queue_continue")}>Измерить {state.decision.pixel_id}</Button>
+      </>}>
+      <p>{state.decision.message}</p>
+      <p>Оба выхода отключены. Результат сохранён в журнале.</p>
+    </Dialog>}
     {failedCycle && <Dialog open title="Сбой связи с TH1992"
       onClose={() => { if (!busy && connected) void action("stop"); }}
       footer={<>
@@ -205,7 +216,7 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
       <p>Повтор начнётся с первой точки этого цикла. Завершённые циклы сохранятся.</p>
     </Dialog>}
     <Panel>
-      <h2>{labels[state?.status ?? "idle"]}{state?.pixel_id ? ` · ${state.pixel_id}` : ""} · {state?.point_count ?? 0} точек</h2>
+      <h2>{labels[state?.status ?? "idle"]}{state?.pixel_id ? ` · ${state.pixel_id}` : ""} · {state?.pixel_id ? "Точек на пикселе" : "Точек"}: {state?.point_count ?? 0}</h2>
       <p>На графике цикл {state?.cycle ?? 1}. Всего завершённых циклов: {state?.result?.cycles ?? "—"}.</p>
       {state?.queue && <div className="ivl-queue-progress">
         <strong>Очередь серии: {state.queue.completed} завершено · {state.queue.remaining} осталось · {state.queue.attempts} попыток</strong>
@@ -217,14 +228,14 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
         <option value="conductance_mS">dI/dV, мСм</option>
         <option value="resistance_ohm">dV/dI, Ом</option>
       </select></label>
-      <LivePocChart points={points} mode={chartMode} />
+      <LivePocChart points={points} mode={chartMode} sweepId={[state?.run_id, state?.raw_file, state?.cycle].join("|")} />
       {chartMode === "resistance_ohm" && <p>На участке малых напряжений, до открытия OLED, dV/dI позволяет оценить шунтирующее сопротивление.</p>}
       {(state?.instrument || pointInterval != null) && <p>{state?.instrument}{pointInterval != null && ` · Между последними точками ${pointInterval.toFixed(3)} с`}</p>}
       <p>{state?.message}</p>
       {state?.error && <Notice tone="danger" title="Ошибка измерения">{state.error}</Notice>}
       {state?.safe_shutdown_confirmed === true && <p>Отключение выходов SMU подтверждено.</p>}
       {state?.safe_shutdown_confirmed === false && <Notice tone="danger" title="Отключение не подтверждено">Проверьте диагностику SMU.</Notice>}
-      {state?.result && <p>Статус пикселя: {state.result.status}. Открытие: {state.result.opening_voltage?.toFixed(3) ?? "не определено"} В.{state.result.current_limit_reached && " Достигнут лимит тока."}<br />Excel: {state.result.file}</p>}
+      {state?.result && <p>Статус пикселя: {state.result.status}. {state.result.ivl_diagnosis}. Открытие: {state.result.opening_voltage?.toFixed(3) ?? "не определено"} В.{state.result.current_limit_reached && " Достигнут лимит тока."}<br />Excel: {state.result.file}</p>}
       {state?.result && <p>{state.result.journaled ? "Результат записан в журнал серии." : "Результат в журнал не записан."}</p>}
       {state?.status === "completed" && !state.queue && state.result?.status === "NO_CONTACT" && <Notice tone="warning" title="Нет контакта">
         Проверьте контакт выбранной подложки. Повторный запуск измерит тот же пиксель и добавит новую запись.

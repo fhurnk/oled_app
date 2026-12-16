@@ -64,6 +64,17 @@ def _json_value(value: Any) -> Any:
     return str(value)
 
 
+def _listed_deposition_date(value: Any) -> Optional[str]:
+    """Normalize legacy dates for display and sorting without editing the config."""
+    text = str(value or "").strip()
+    for pattern in ("%Y-%m-%d", "%d.%m.%Y", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(text, pattern).date().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
 def _clean_text(value: Any, field: str, max_length: int, required: bool = False) -> str:
     text = str(value or "").strip()
     if required and not text:
@@ -702,8 +713,6 @@ class SeriesService:
         try:
             config_paths: Iterable[Path] = root.rglob(CONFIG_FILE)
             for config_path in config_paths:
-                if len(found) >= 200:
-                    break
                 folder = config_path.parent
                 try:
                     config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -713,18 +722,19 @@ class SeriesService:
                     {
                         "path": str(folder.resolve()),
                         "folder_name": folder.name,
-                        "deposition_date": _json_value(config.get("deposition_date")),
+                        "deposition_date": _listed_deposition_date(config.get("deposition_date")),
                         "keyword": _json_value(config.get("keyword")),
                         "created_at": _json_value(config.get("created_at")),
-                        "measurements_count": self._measurement_count(folder / JOURNAL_FILE),
                     }
                 )
         except OSError:
             return []
-        found.sort(
-            key=lambda item: str(item.get("created_at") or item.get("deposition_date") or ""),
-            reverse=True,
-        )
+        found.sort(key=lambda item: item["path"].casefold())
+        found.sort(key=lambda item: item["deposition_date"] or "", reverse=True)
+        # Limit journal reads only after selecting the most recent depositions.
+        found = found[:200]
+        for item in found:
+            item["measurements_count"] = self._measurement_count(Path(item["path"]) / JOURNAL_FILE)
         return found
 
     @staticmethod

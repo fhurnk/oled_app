@@ -189,6 +189,36 @@ class TestSmuMeasurement(unittest.TestCase):
             self.assertTrue(result["file"].exists())
             self.assertEqual(list(output.rglob("*.th1992.log")), files)
 
+    def test_tonghui_limit_is_not_a_burnout_threshold(self):
+        for current, photo, expected in [
+            (0.00999181, 5e-10, "NONWORKING"),
+            (0.01, 5e-10, "NONWORKING"),
+            (0.010001, 5e-10, "NONWORKING"),
+            (0.01, 2e-6, "WORKING"),
+        ]:
+            with self.subTest(current=current, photo=photo), TemporaryDirectory() as folder:
+                device = TonghuiSerial()
+                device.measurement_chunks = [f"1.22325,{current},-0.5,{-photo}\n".encode()]
+                params = IVLParams(com_port="COM12", sweep_time_per_point=0, working_confirmation_points=0,
+                                   mark_current_limit_as_burnout=True, burnout_current_threshold_mA=9,
+                                   delay_between_cycles=0, burned_confirmation_cycles=3)
+                with patch("serial.Serial", return_value=device):
+                    result = run_ivl_measurement("pixel", Path(folder), params, Mock(), th_settings())
+                self.assertEqual(result["status"], expected)
+                self.assertEqual(device.commands.count(":MEAS? (@1,2)"), 1)
+                self.assertEqual(device.values[":OUTP1:STAT"], "OFF")
+                self.assertEqual(device.values[":OUTP2:STAT"], "OFF")
+
+    def test_tonghui_preflight_omits_threshold_and_preserves_limit(self):
+        controller = IvlController(allow_real=True)
+        with patch("oled_v2.measurement_hardware.load_app_settings", side_effect=th_settings):
+            preview = controller.preflight({"burnout_current_threshold_mA": 13})
+            self.assertNotIn("burnout_current_threshold_mA", preview["params"])
+            with self.assertRaises(ValueError):
+                controller.preflight({"current_limit_mA": 13})
+        simulated = IvlController().preflight({"burnout_current_threshold_mA": 13})
+        self.assertEqual(simulated["params"]["burnout_current_threshold_mA"], 13)
+
     def test_ivl_voltage_collapse_excludes_point_and_confirms_breakdown(self):
         working = [
             b"2.44,0.000098,-0.5,-3.28e-7\n",

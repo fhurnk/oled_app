@@ -14,7 +14,7 @@ import numpy as np
 from oled_app.hardware import prepare_hardware_environment, safe_shutdown_smu, shutdown_smu_with_reconnect
 from oled_app.hardware.smu import current_limit_reached as at_current_limit
 from oled_app.hardware.smu import measure_pair, open_smu, start_voltage_measurement, uses_tonghui
-from oled_app.hardware.tonghui import TonghuiConnectionError
+from oled_app.hardware.tonghui import TonghuiConnectionError, TonghuiTH1992
 from oled_app.hardware.tonghui_trace import keep_tonghui_trace_on_failure, trace_tonghui
 from oled_app.measurements.raw_io import RawCsvWriter, cleanup_raw_files, raw_csv_path
 from oled_app.processing.ivl_results import (
@@ -75,15 +75,17 @@ def define_ivl_pixel_status(
     current_limit_reached: bool,
     params: IVLParams,
     cycle_data: List[Dict[str, Any]],
+    *,
+    tonghui: bool = False,
 ) -> Tuple[str, str]:
     light_detected = first_sustained_photodiode_index(
         cycle_data,
         params.photodiode_threshold_uA,
         params.working_confirmation_points,
     ) is not None
-    burnout_by_high_current = max_led_current_mA >= params.burnout_current_threshold_mA
-
-    if burnout_by_high_current:
+    # TH1992 regulates at compliance. Rounding around that current cannot
+    # distinguish a dark shunt from a normally emitting pixel.
+    if not tonghui and max_led_current_mA >= params.burnout_current_threshold_mA:
         return "BURNED", "Пробой / сгорание по току"
     if light_detected:
         return (
@@ -91,6 +93,8 @@ def define_ivl_pixel_status(
             "Рабочий: устойчивый фототок выше порога "
             f"({params.working_confirmation_points} следующих точек)",
         )
+    if tonghui and current_limit_reached:
+        return "NONWORKING", "Достигнут лимит тока без подтверждённого свечения"
     if max_led_current_mA <= params.no_contact_max_led_current_mA:
         return "NO_CONTACT", "Нет контакта: ток почти нулевой"
     return "NONWORKING", "Нерабочий: ток есть, фототока нет"
@@ -196,6 +200,7 @@ def run_ivl_cycle(
     time.sleep(0.2)
 
     data: List[Dict[str, Any]] = []
+    tonghui = isinstance(smu, TonghuiTH1992)
     current_limit_reached = False
     current_limit_elapsed_s: Optional[float] = None
     current_limit_point: Optional[int] = None
@@ -240,7 +245,9 @@ def run_ivl_cycle(
             smu.smu1.set.voltage(0, response=0)
             if breakdown_at_current_limit(
                 data, voltage_led, current_led_mA, current_pd_uA, params.photodiode_threshold_uA
-            ):
+            ) and (not tonghui or first_sustained_photodiode_index(
+                data, params.photodiode_threshold_uA, params.working_confirmation_points
+            ) is not None):
                 breakdown_description = (
                     f"Признаки пробоя: при заданных {set_v:g} В напряжение упало до "
                     f"{voltage_led:.3f} В, ток достиг {current_led_mA:.3f} мА, свечение пропало."
@@ -302,7 +309,7 @@ def run_ivl_cycle(
             current_limit_reached = True
             current_limit_elapsed_s = float(measurement_elapsed_s)
             current_limit_point = idx
-            log(f"  Аварийный стоп: ток {current_led_mA:.3f} мА, предел {params.current_limit_mA:.3f} мА.")
+            log(f"  Остановка по току: измерено {current_led_mA:.3f} мА, предел {params.current_limit_mA:.3f} мА.")
             break
 
     if not safe_shutdown_smu(smu):
@@ -320,6 +327,7 @@ def run_ivl_cycle(
         current_limit_reached,
         params,
         data,
+        tonghui=tonghui,
     )
     if breakdown_description:
         status, status_desc = "BURNED", breakdown_description
@@ -424,6 +432,11 @@ def acquire_ivl_cycles(
                 if retry_rows is not None:
                     raw_writer.replace_tail(checkpoint, retry_rows)
                     log(f"ВАЯХ {pixel_id}: повтор цикла {cycle_number} сохранён.")
+                if (isinstance(smu, TonghuiTH1992) and cycles and cycles[-1]["status"] == "WORKING"
+                        and cycle["status"] == "NONWORKING" and cycle["current_limit_reached"]):
+                    cycle["status"] = "BURNED"
+                    cycle["status_desc"] = "После рабочего цикла достигнут лимит тока без свечения"
+                    log(cycle["status_desc"])
                 cycles.append(cycle)
                 if cycle["status"] == "BURNED" and confirmations_left > 0:
                     confirmations_left -= 1

@@ -269,6 +269,17 @@ export default function SeriesWorkspace({
   onOpenCamera?: (target: {series_path: string; pixel_id: string; station: "ivl" | "stability"}) => void;
 }) {
   const [state, setState] = useState<SeriesState | null>(null);
+  const [newestFirst, setNewestFirst] = useState(true);
+  const seriesRows = useMemo(() => {
+    const rows = state?.recent ?? [];
+    if (newestFirst) return rows;
+    return [...rows].sort((a, b) => {
+      if (!a.deposition_date || !b.deposition_date) {
+        return Number(!a.deposition_date) - Number(!b.deposition_date);
+      }
+      return a.deposition_date.localeCompare(b.deposition_date);
+    });
+  }, [state?.recent, newestFirst]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -501,9 +512,18 @@ export default function SeriesWorkspace({
             </div>
             <div className="data-table-wrap series-list-table">
               <table className="data-table">
-                <thead><tr><th>Дата напыления</th><th>Ключ</th><th>Создана</th><th>Измерений</th><th>Папка</th><th /></tr></thead>
+                <thead><tr>
+                  <th aria-sort={newestFirst ? "descending" : "ascending"}>
+                    <button className="series-date-sort" type="button"
+                      title={newestFirst ? "Сначала ранние напыления" : "Сначала свежие напыления"}
+                      onClick={() => setNewestFirst((current) => !current)}>
+                      Дата напыления <span aria-hidden="true">{newestFirst ? "↓" : "↑"}</span>
+                    </button>
+                  </th>
+                  <th>Ключ</th><th>Создана</th><th>Измерений</th><th>Папка</th><th />
+                </tr></thead>
                 <tbody>
-                  {state?.recent.map((series) => (
+                  {seriesRows.map((series) => (
                     <tr key={series.path}>
                       <td><strong>{series.deposition_date || "—"}</strong></td>
                       <td>{series.keyword || "—"}</td>
