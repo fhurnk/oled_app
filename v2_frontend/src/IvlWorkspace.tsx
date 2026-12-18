@@ -1,5 +1,6 @@
 import { decimalValue } from "./decimal";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { IvlPlayback } from "./ivlPlayback";
 import { cancelGuidedCamera, continueGuidedCamera, fetchGuidedCameraState, finishGuidedCamera, prepareGuidedCamera, fetchIvlState, preflightIvl, startIvl, stopIvl, fetchSeriesState, decideIvlOpening, decideIvlQueue, retryIvlCycle, type ActiveSeries, type GuidedCameraState, type IvlTarget, type IvlState, type IvlPreflight } from "./api";
 import { Button, Dialog, Notice, Panel } from "./design-system/components";
 import GuidedCameraPanel from "./GuidedCameraPanel";
@@ -21,6 +22,18 @@ const labels: Record<string, string> = {idle: "Ожидание", running: "Из
   processing: "Обработка Excel", stop_requested: "Остановка", stopped: "Остановлено",
   completed: "Завершено", failed: "Ошибка", awaiting_opening: "Нужно напряжение открытия",
   awaiting_queue_decision: "Ожидание оператора", awaiting_cycle_retry: "Сбой связи с TH1992"};
+
+function IvlChart({ state, mode }: { state: IvlState; mode: IvChartMode }) {
+  const [playback] = useState(() => new IvlPlayback());
+  const [shown, setShown] = useState(state.points.length);
+  const sweepId = [state.run_id, state.pixel_id, state.raw_file, state.cycle].join("|");
+  const total = state.points.length;
+  useLayoutEffect(() => () => playback.cancel(), [playback]);
+  useLayoutEffect(() => {
+    playback.update(sweepId, total, setShown);
+  }, [playback, sweepId, total]);
+  return <LivePocChart points={state.points.slice(0, shown)} mode={mode} sweepId={sweepId} />;
+}
 
 export default function IvlWorkspace({initialTarget = null, guidedCamera = false}: {initialTarget?: IvlTarget | null; guidedCamera?: boolean}) {
   const [target, setTarget] = useState<IvlTarget | null>(initialTarget);
@@ -228,7 +241,7 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
         <option value="conductance_mS">dI/dV, мСм</option>
         <option value="resistance_ohm">dV/dI, Ом</option>
       </select></label>
-      <LivePocChart points={points} mode={chartMode} sweepId={[state?.run_id, state?.raw_file, state?.cycle].join("|")} />
+      {state && <IvlChart state={state} mode={chartMode} />}
       {chartMode === "resistance_ohm" && <p>На участке малых напряжений, до открытия OLED, dV/dI позволяет оценить шунтирующее сопротивление.</p>}
       {(state?.instrument || pointInterval != null) && <p>{state?.instrument}{pointInterval != null && ` · Между последними точками ${pointInterval.toFixed(3)} с`}</p>}
       <p>{state?.message}</p>

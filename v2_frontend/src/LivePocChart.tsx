@@ -11,7 +11,7 @@ import * as echarts from "echarts/core";
 import type { ComposeOption } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import type { LineSeriesOption } from "echarts/charts";
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import type { IvlPoint, PocPoint } from "./api";
 import { chartTheme } from "./design-system/chartTheme";
@@ -35,7 +35,7 @@ function LivePocChart({ points, mode = "currents", sweepId }: {
   const label = mode === "conductance_mS" ? "dI/dV, мСм" : "dV/dI, Ом";
   const hasData = differential ? points.some((point) => point[mode] != null) : points.length > 0;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!containerRef.current) {
       return;
     }
@@ -49,7 +49,7 @@ function LivePocChart({ points, mode = "currents", sweepId }: {
     };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!containerRef.current) {
       return;
     }
@@ -62,6 +62,7 @@ function LivePocChart({ points, mode = "currents", sweepId }: {
     // IVL snapshots only append points during a sweep. Ignore unchanged polls.
     if (sweepId != null && !reset && points.length === last.count) return;
     const option: ChartOption = {
+      animation: sweepId == null,
       animationDuration: 0,
       animationDurationUpdate: reset ? 0 : 90,
       animationEasingUpdate: "linear",
@@ -134,7 +135,7 @@ function LivePocChart({ points, mode = "currents", sweepId }: {
         }
       ]
     };
-    chart.setOption(option, { notMerge: reset, lazyUpdate: true });
+    chart.setOption(option, { notMerge: reset, lazyUpdate: sweepId == null });
     previous.current = { id: sweepId, mode, count: points.length };
   }, [points, mode, differential, label, sweepId]);
 
