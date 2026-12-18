@@ -599,6 +599,8 @@ export type IvlQueueState = IvlQueuePreview & {
 };
 export type IvlInput = Record<string, number | IvlTarget | IvlQueueInput | null>;
 export type IvlPoint = Omit<PocPoint, "spectrum_peak_nm" | "spectrum_peak_counts"> & {
+  current_density_mA_cm2: number | null;
+  luminance_cd_m2: number | null;
   point_interval_s: number | null;
   differential_voltage_V: number | null;
   conductance_mS: number | null;

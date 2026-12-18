@@ -238,6 +238,7 @@ export default function IvlWorkspace({initialTarget = null, guidedCamera = false
       {state?.params && state.active && <p>Активный цикл: {state.params.sweep_start}–{state.params.sweep_end} В, шаг {state.params.sweep_increment} В, лимит {state.params.current_limit_mA} мА.</p>}
       <label>График <select value={chartMode} onChange={(event) => setChartMode(event.currentTarget.value as IvChartMode)}>
         <option value="currents">Ток OLED и фототок</option>
+        <option value="converted">Плотность тока и яркость (J / L)</option>
         <option value="conductance_mS">dI/dV, мСм</option>
         <option value="resistance_ohm">dV/dI, Ом</option>
       </select></label>

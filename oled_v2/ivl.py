@@ -328,6 +328,8 @@ class IvlController:
                 "voltage_measured_V": row["Voltage OLED / LED measured (V)"],
                 "current_mA": row["Current OLED / LED (mA)"],
                 "photodiode_uA": row["Photodiode current (uA)"],
+                "current_density_mA_cm2": row.get("Current density (mA/cm^2)"),
+                "luminance_cd_m2": row.get("Luminance (cd/m^2)"),
                 "point_interval_s": row.get("Point interval (s)"),
                 "differential_voltage_V": row.get("Differential voltage (V)"),
                 "conductance_mS": row.get("dI/dV (mS)"),

@@ -23,15 +23,16 @@ type ChartOption = ComposeOption<
 >;
 
 type ChartPoint = Pick<PocPoint, "voltage_measured_V" | "current_mA" | "photodiode_uA">
-  & Partial<Pick<IvlPoint, "differential_voltage_V" | "conductance_mS" | "resistance_ohm">>;
-export type IvChartMode = "currents" | "conductance_mS" | "resistance_ohm";
+  & Partial<Pick<IvlPoint, "current_density_mA_cm2" | "luminance_cd_m2" | "differential_voltage_V" | "conductance_mS" | "resistance_ohm">>;
+export type IvChartMode = "currents" | "converted" | "conductance_mS" | "resistance_ohm";
 
 function LivePocChart({ points, mode = "currents", sweepId }: {
   points: ChartPoint[]; mode?: IvChartMode; sweepId?: string;
 }) {
   const previous = useRef<{ id?: string; mode: IvChartMode; count: number } | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const differential = mode !== "currents";
+  const converted = mode === "converted";
+  const differential = mode === "conductance_mS" || mode === "resistance_ohm";
   const label = mode === "conductance_mS" ? "dI/dV, мСм" : "dV/dI, Ом";
   const hasData = differential ? points.some((point) => point[mode] != null) : points.length > 0;
 
@@ -91,7 +92,7 @@ function LivePocChart({ points, mode = "currents", sweepId }: {
       yAxis: [
         {
           type: "value",
-          name: differential ? label : "I OLED, мА",
+          name: differential ? label : converted ? "J, мА/см²" : "I OLED, мА",
           nameTextStyle: { color: chartTheme.oled, fontSize: 9 },
           axisLabel: { color: chartTheme.axis, fontSize: 9 },
           splitLine: { lineStyle: { color: chartTheme.grid } }
@@ -99,7 +100,7 @@ function LivePocChart({ points, mode = "currents", sweepId }: {
         {
           type: "value",
           show: !differential,
-          name: "I PD, мкА",
+          name: converted ? "L, кд/м²" : "I PD, мкА",
           nameTextStyle: { color: chartTheme.photodiode, fontSize: 9 },
           axisLabel: { color: chartTheme.axis, fontSize: 9 },
           splitLine: { show: false }
@@ -117,31 +118,35 @@ function LivePocChart({ points, mode = "currents", sweepId }: {
         ]),
       }] : [
         {
-          name: "Ток OLED",
+          name: converted ? "Плотность тока" : "Ток OLED",
           type: "line",
           showSymbol: points.length < 3,
           symbolSize: 5,
           lineStyle: { width: 2 },
-          data: points.map((point) => [point.voltage_measured_V, point.current_mA])
+          data: points.map((point) => [
+            point.voltage_measured_V, converted ? point.current_density_mA_cm2 ?? "-" : point.current_mA
+          ])
         },
         {
-          name: "Фототок",
+          name: converted ? "Яркость" : "Фототок",
           type: "line",
           yAxisIndex: 1,
           showSymbol: points.length < 3,
           symbolSize: 5,
           lineStyle: { width: 2 },
-          data: points.map((point) => [point.voltage_measured_V, point.photodiode_uA])
+          data: points.map((point) => [
+            point.voltage_measured_V, converted ? point.luminance_cd_m2 ?? "-" : point.photodiode_uA
+          ])
         }
       ]
     };
     chart.setOption(option, { notMerge: reset, lazyUpdate: sweepId == null });
     previous.current = { id: sweepId, mode, count: points.length };
-  }, [points, mode, differential, label, sweepId]);
+  }, [points, mode, converted, differential, label, sweepId]);
 
   return (
     <div className="poc-chart-wrap">
-      <div className="poc-chart" ref={containerRef} role="img" aria-label={differential ? label : "График тока OLED и фототока"} />
+      <div className="poc-chart" ref={containerRef} role="img" aria-label={differential ? label : converted ? "График плотности тока и яркости" : "График тока OLED и фототока"} />
       {!hasData && (
         <div className="poc-chart__empty">
           <span>⌁</span>

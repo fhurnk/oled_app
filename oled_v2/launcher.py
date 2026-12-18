@@ -293,6 +293,7 @@ def poc_smoke() -> int:
 
 def ivl_smoke() -> int:
     """Exercise simulator IVL, compatible workbook and shutdown in source or exe."""
+    import math
     from .ivl import IvlController
     from .series_service import SeriesService
     from openpyxl import load_workbook
@@ -311,6 +312,16 @@ def ivl_smoke() -> int:
             try:
                 if "Summary" not in wb.sheetnames or "Cycle_1" not in wb.sheetnames:
                     raise RuntimeError("IVL workbook contract mismatch")
+                rows = wb["Cycle_1"].iter_rows(min_row=4, values_only=True)
+                headers = next(rows)
+                saved = list(rows)
+                if not saved or len(saved) != len(state["points"]):
+                    raise RuntimeError("IVL chart and workbook point counts differ")
+                for point, row in zip(state["points"], saved):
+                    for key, column in (("current_density_mA_cm2", "Current density (mA/cm^2)"),
+                                        ("luminance_cd_m2", "Luminance (cd/m^2)")):
+                        if not math.isclose(point[key], row[headers.index(column)], abs_tol=1e-12):
+                            raise RuntimeError(f"IVL chart and workbook differ for {key}")
             finally:
                 wb.close()
             service = SeriesService(Path(folder) / "series")

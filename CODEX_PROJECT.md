@@ -5,6 +5,7 @@ This file is written for Codex agents. Read it before editing the project.
 ## Current Version
 
 - Current app version: `v2.0.1-alpha`
+- Checkpoint 44 adds IVL J/L mode using per-point current density and calibrated luminance. The IVL smoke test compares both fields with the workbook.
 - Checkpoint 43 draws new IVL points individually between polls using `v2_frontend/src/ivlPlayback.ts`.
 - Checkpoint 42 resets IVL point counts per pixel attempt and sorts series by deposition date, newest first. The date header reverses the order.
 - Checkpoint 40 waits for contact changes between real IVL pixels, separates TH1992 compliance from burnout and updates the live chart incrementally.

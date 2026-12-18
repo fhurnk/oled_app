@@ -11,7 +11,7 @@ import urllib.request
 import urllib.error
 from oled_v2.server import LocalBackend
 from oled_v2.config import CLIENT_HEADER, SESSION_HEADER
-from oled_v2.ivl import IvlController
+from oled_v2.ivl import IvlController, default_params
 
 
 def wait_terminal(controller):
@@ -58,6 +58,24 @@ class IvlTests(unittest.TestCase):
             wb.close()
         state["points"].clear()
         self.assertTrue(self.controller.snapshot()["points"])
+
+    def test_live_density_and_luminance_use_area_and_voltage_calibration(self):
+        params = default_params()
+        params.luminance_calibration_model = {
+            "method": "normalized_shape_integral_linear_voltage",
+            "slope_integral_per_V": 2.0, "intercept_integral": 1.0,
+            "integral_coefficient": 3.0, "geometric_coefficient": 2.0,
+        }
+        with patch("oled_v2.ivl.default_params", return_value=params):
+            self.controller.start({"pixel_area_mm2": 12.5, "sweep_start": 3.0,
+                                   "sweep_end": 3.4, "sweep_increment": 0.1})
+            state = wait_terminal(self.controller)
+        self.assertEqual(state["status"], "completed", state)
+        self.assertGreater(len(state["points"]), 1)
+        for point in state["points"]:
+            self.assertAlmostEqual(point["current_density_mA_cm2"], point["current_mA"] * 8)
+            coefficient = (2 * point["voltage_set_V"] + 1) * 6
+            self.assertAlmostEqual(point["luminance_cd_m2"], point["photodiode_uA"] * coefficient)
 
     def test_stop_keeps_raw_without_misrepresenting_partial_cycle(self):
         self.controller.start({"sweep_time_per_point": 0.05})
