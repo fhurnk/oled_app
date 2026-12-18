@@ -365,6 +365,16 @@ def measure_one_spectrum(
             app.series.journal.get_pixel(pixel_id),
         )
         progress = SpectrumProgressWindow(app, pixel_id, controller)
+
+        def retry_point(point, voltage, integration_time, error):
+            return not controller.stop_requested() and messagebox.askretrycancel(
+                "Сбой связи с TH1992",
+                f"{pixel_id}, точка {point}, {voltage:g} В, T_int = {integration_time * 1000:g} мс.\n"
+                f"Оба выхода отключены.\n\n{error}\n\n"
+                "Повторить только эту точку и продолжить съёмку?",
+                parent=progress.win, default=messagebox.CANCEL,
+            )
+
         result = run_spectrum_measurement(
             pixel_id,
             output_dir,
@@ -374,6 +384,7 @@ def measure_one_spectrum(
             progress_callback=progress.update_spectrum,
             optimization_preview_callback=progress.update_optimization_preview,
             control=controller,
+            retry_point=retry_point,
         )
         rejected_data_note = ""
         if result.get("discarded"):

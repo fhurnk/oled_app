@@ -1,4 +1,6 @@
+import csv
 import tempfile
+from unittest.mock import patch
 import time
 import unittest
 from pathlib import Path
@@ -8,12 +10,14 @@ import urllib.request
 
 from openpyxl import load_workbook
 
+from oled_app.hardware.tonghui import TonghuiConnectionError
+from oled_app.measurements import spectrum
 from oled_app.measurements.ivl import IVLParams
 from oled_app.settings import load_app_settings
 from oled_v2.series_service import SeriesService, SeriesValidationError
 from oled_v2.server import LocalBackend
 from oled_v2.config import CLIENT_HEADER, SESSION_HEADER
-from oled_v2.spectrum import SpectrumController
+from oled_v2.spectrum import SpectrumController, default_params, hardware_settings
 
 
 def wait_terminal(controller, timeout=15):
@@ -110,6 +114,121 @@ class SpectrumControllerTests(unittest.TestCase):
         state["points"].clear()
         self.assertEqual(len(self.controller.snapshot()["points"]), 2)
 
+    def test_retry_channel_read_only_repeats_interrupted_point_in_queue(self):
+        service, active = self.create_series_with_ivl("point-retry")
+        self.controller.series_service = service
+        first, second = [p["pixel_id"] for p in active["pixels"][:2]]
+        for pixel in (first, second):
+            service.set_spectrum_priority(pixel, True)
+        queue = {"series_path": active["path"], "start_pixel": first,
+                 "scope": "substrate", "queued_only": True}
+        measure_pair = spectrum.measure_pair
+        scan = spectrum.SpectrumHelper.get_spectrum
+        times = []
+
+        def measure(smu):
+            result = measure_pair(smu)
+            if paired.call_count == 12:
+                # The next CH1 safety check after a scan fails like :MEAS? (@1).
+                read = smu.smu1.measure
+
+                def fail_after_scan():
+                    if len(times) == 12:
+                        raise TonghuiConnectionError("TH1992 (COM8): :MEAS? (@1). ClearCommError failed")
+                    return read()
+
+                smu.smu1.measure = fail_after_scan
+            return result
+
+        def capture(helper, spec, integration_time_s, *args, **kwargs):
+            result = scan(helper, spec, integration_time_s, *args, **kwargs)
+            times.append(result[2])
+            return result
+
+        params = default_params()
+        params.dark_spectrum_enabled = False
+        settings = hardware_settings(False)
+        settings["raw_data"] = {"policy": "keep_separate"}
+        with patch("oled_v2.spectrum.hardware_settings", return_value=settings), \
+                patch("oled_v2.spectrum.default_params", return_value=params), \
+                patch.object(spectrum, "measure_pair", side_effect=measure) as paired, \
+                patch.object(spectrum.SpectrumHelper, "get_spectrum", capture), \
+                patch.object(spectrum, "open_smu", wraps=spectrum.open_smu) as opened:
+            self.controller.start({**FAST_PARAMS, "queue": queue, "voltage_end": 3.12,
+                                   "voltage_step": 0.01, "max_iterations": 1})
+            self.decide(self.wait_decision("next_pixel"), "measure")
+            stopped = self.wait_decision("point_retry", timeout=45)
+            self.assertTrue(stopped["safe_shutdown_confirmed"])
+            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(stopped["point_count"], 11)
+            self.assertEqual(stopped["queue"]["attempts"], 0)
+            choice = stopped["decision"]
+            self.assertEqual((choice["point"], choice["voltage_V"]), (12, 3.11))
+            self.assertEqual(choice["integration_time_s"], times[11])
+            self.decide(stopped, "retry")
+            with self.assertRaises(RuntimeError):
+                self.decide(stopped, "retry")
+            next_pixel = self.wait_decision("next_pixel", timeout=45)
+            self.assertEqual(next_pixel["decision"]["pixel_id"], second)
+            self.assertEqual(opened.call_count, 2)
+            self.assertEqual(paired.call_count, 14)
+            self.assertEqual(times[11], times[12])
+            self.decide(next_pixel, "skip")
+            done = wait_terminal(self.controller)
+        self.assertEqual(done["status"], "completed")
+        self.assertEqual(done["queue"]["attempts"], 1)
+        self.assertEqual(service.state()["active"]["metrics"]["spectra"], 1)
+        path = Path(done["queue"]["results"][0]["file"])
+        wb = load_workbook(path, read_only=True)
+        try:
+            rows = list(wb["Сводка"].iter_rows(min_row=22, max_col=2, values_only=True))
+            self.assertEqual(rows[:13], [(i + 1, round(3 + i / 100, 2)) for i in range(13)])
+        finally:
+            wb.close()
+        raw_files = list(path.parent.rglob("*_raw.csv"))
+        self.assertEqual(len(raw_files), 2)
+        for raw in raw_files:
+            with raw.open(encoding="utf-8") as stream:
+                rows = list(csv.DictReader(stream))
+            if "wavelength_nm" in rows[0]:
+                keys = [(row["point"], row["wavelength_nm"]) for row in rows]
+                self.assertEqual(len(keys), len(set(keys)))
+                self.assertEqual({int(key[0]) for key in keys}, set(range(1, 14)))
+            else:
+                self.assertEqual([int(row["point"]) for row in rows], list(range(1, 14)))
+
+    def test_reopen_failure_offers_same_point_again_and_cancel_stops(self):
+        open_device = spectrum.open_smu
+
+        def open_once(*args):
+            if opened.call_count > 1:
+                raise OSError("busy")
+            return open_device(*args)
+
+        with patch.object(spectrum, "measure_pair", side_effect=TonghuiConnectionError("read")), \
+                patch.object(spectrum, "open_smu", side_effect=open_once) as opened:
+            self.controller.start(FAST_PARAMS)
+            first = self.wait_decision("point_retry")
+            self.decide(first, "retry")
+            again = self.wait_decision("point_retry")
+            self.assertTrue(again["safe_shutdown_confirmed"])
+            self.assertEqual(again["decision"]["point"], 1)
+            self.assertNotEqual(first["decision"]["id"], again["decision"]["id"])
+            self.decide(again, "stop")
+            state = wait_terminal(self.controller)
+            self.assertEqual(state["status"], "stopped")
+            self.assertEqual(opened.call_count, 2)
+
+    def test_unconfirmed_shutdown_never_allows_point_retry(self):
+        with patch.object(spectrum, "measure_pair", side_effect=TonghuiConnectionError("read")), \
+                patch.object(spectrum, "shutdown_smu_with_reconnect", return_value=False):
+            self.controller.start(FAST_PARAMS)
+            state = wait_terminal(self.controller)
+        self.assertEqual(state["status"], "failed")
+        self.assertFalse(state["safe_shutdown_confirmed"])
+        self.assertIsNone(state["decision"])
+        self.assertIn("вручную", state["error"])
+
     def test_selected_series_pixel_is_journaled(self):
         service = SeriesService(self.root / "series")
         active = service.create_series({
@@ -153,6 +272,8 @@ class SpectrumControllerTests(unittest.TestCase):
     def test_api_auth_busy_gate_and_snapshot_recovery(self):
         with LocalBackend(series_root=self.root / "api-series") as backend:
             controller = backend.server.config.app.state.spectrum_controller
+            # The desktop API permits physical hardware by default. Keep tests isolated.
+            controller.allow_real = False
             controller.output_root = self.root / "api-output"
             headers = {}
 
@@ -189,7 +310,7 @@ class SpectrumControllerTests(unittest.TestCase):
             self.assertEqual(snapshot["run_id"], started["run_id"])
             request("/api/spectrum/stop", {})
             state = wait_terminal(controller)
-            self.assertEqual(state["status"], "stopped")
+            self.assertEqual(state["status"], "stopped", state.get("error"))
             self.assertTrue(state["safe_shutdown_confirmed"])
 
     def test_marked_substrate_queue_waits_for_each_pixel_and_persists_progress(self):

@@ -352,6 +352,8 @@ class SpectrumController:
 
     def _await_decision(self, kind: str, message: str, actions, **extra) -> Dict[str, Any]:
         with self._lock:
+            if self._control.stop_requested():
+                raise SpectrumMeasurementStopped()
             self._decision_ready.clear()
             self._decision_value = None
             self._state["status"] = f"awaiting_{kind}"
@@ -504,6 +506,29 @@ class SpectrumController:
             self._state["queue"].update(current_pixel=None, remaining=0)
         self._log("Спектральная очередь серии завершена.")
 
+    def _report_shutdown(self, confirmed):
+        with self._lock:
+            self._state["safe_shutdown_confirmed"] = confirmed
+
+    def _retry_point(self, point, voltage, integration_time, error):
+        with self._lock:
+            if self._state["safe_shutdown_confirmed"] is not True:
+                raise RuntimeError("Отключение выходов SMU не подтверждено.")
+            self._state["optimization"] = None
+            pixel_id = self._state["pixel_id"]
+        try:
+            self._await_decision(
+                "point_retry", str(error), ["retry", "stop"], pixel_id=pixel_id,
+                point=point, voltage_V=voltage, integration_time_s=integration_time,
+            )
+        except SpectrumMeasurementStopped:
+            return False
+        with self._lock:
+            if self._control.stop_requested():
+                return False
+            self._state.update(status="running", message=f"Повтор точки {point}, {voltage:g} В…")
+        return True
+
     def _measure_one(
         self, params, target, settings, private, run_id,
         interactive_rejection: bool,
@@ -522,6 +547,8 @@ class SpectrumController:
             progress_callback=self._point,
             optimization_preview_callback=self._optimization_preview,
             control=self._control,
+            retry_point=self._retry_point,
+            report_shutdown=self._report_shutdown,
             file_suffix=f"{run_id[:8]}_{uuid4().hex[:6]}",
         )
         confirmed = raw_result.get("safe_shutdown_confirmed")

@@ -12,6 +12,7 @@ import numpy as np
 
 from oled_app.hardware import prepare_hardware_environment, shutdown_smu_with_reconnect
 from oled_app.hardware.smu import current_limit_reached, measure_pair, open_smu, start_voltage_measurement
+from oled_app.hardware.tonghui import TonghuiConnectionError
 from oled_app.measurements.raw_io import RawCsvWriter, cleanup_raw_files, raw_csv_path
 from oled_app.processing.spectrum_results import (
     SPECTRUM_SPECTRA_RAW_HEADERS,
@@ -107,6 +108,11 @@ class SpectrumHelper:
         self.log = log
         self._last_integration_time_us: Optional[int] = None
         self.next_integration_time_s = float(params.t_int_initial_s)
+        self.active_integration_time_s = self.next_integration_time_s
+
+    def initial_integration_time(self) -> float:
+        return (self.next_integration_time_s if self.params.reuse_previous_integration_time
+                else self.params.t_int_initial_s)
 
     def init_spectrometer(self):
         import seabreeze
@@ -129,6 +135,7 @@ class SpectrumHelper:
         changed = self._last_integration_time_us != integration_time_us
         spec.integration_time_micros(integration_time_us)
         self._last_integration_time_us = integration_time_us
+        self.active_integration_time_s = integration_time_us / 1e6
         return integration_time_us / 1e6, changed
 
     def get_spectrum(
@@ -378,15 +385,20 @@ class SpectrumHelper:
         ] = None,
         stop_requested: Optional[Callable[[], bool]] = None,
         electrical_safety_check: Optional[Callable[[], None]] = None,
+        retry_time_s: Optional[float] = None,
     ):
         p = self.params
-        t_int = self.next_integration_time_s if p.reuse_previous_integration_time else p.t_int_initial_s
+        t_int = self.initial_integration_time() if retry_time_s is None else retry_time_s
+        if retry_time_s is not None:
+            # The spectrometer may still have a scan buffered from before shutdown.
+            self._last_integration_time_us = None
         integral = 0.0
         best = None
         best_score = float("inf")
 
         self.log(f"  Подбор T_int: цель {p.target_intensity:.0f} counts, область {p.peak_search_mode_for_tint}")
         for iteration in range(1, p.max_iterations + 1):
+            self.active_integration_time_s = t_int
             if stop_requested is not None and stop_requested():
                 raise SpectrumMeasurementStopped("Съёмка спектра остановлена пользователем.")
             if electrical_safety_check is not None:
@@ -453,6 +465,7 @@ class SpectrumHelper:
         t, wl, inten, _, _, _, _ = best
         dark = None
         if p.dark_spectrum_enabled:
+            self.active_integration_time_s = t
             _, dark, _ = self.get_dark_spectrum(
                 spec,
                 t,
@@ -543,6 +556,8 @@ def run_spectrum_measurement(
     ] = None,
     control: Optional[SpectrumMeasurementController] = None,
     file_suffix: str = "",
+    retry_point: Optional[Callable[[int, float, float, OSError], bool]] = None,
+    report_shutdown: Optional[Callable[[Optional[bool]], None]] = None,
 ) -> Dict[str, Any]:
     prepare_hardware_environment(pixel_id, app_settings, log)
 
@@ -571,20 +586,46 @@ def run_spectrum_measurement(
         "spectrum_max_intensity": None,
     }
 
-    with RawCsvWriter(summary_raw_file, SPECTRUM_SUMMARY_RAW_HEADERS) as summary_writer:
-        with RawCsvWriter(spectra_raw_file, SPECTRUM_SPECTRA_RAW_HEADERS) as spectra_writer:
-            with open_smu(params.com_port, app_settings) as smu:
+    # All SMU queries for a point precede its CSV writes. Keep both writers and
+    # the spectrometer open while replacing only the failed SMU connection.
+    idx = 1
+    retry_time_s = None
+    with RawCsvWriter(summary_raw_file, SPECTRUM_SUMMARY_RAW_HEADERS) as summary_writer, \
+            RawCsvWriter(spectra_raw_file, SPECTRUM_SPECTRA_RAW_HEADERS) as spectra_writer:
+        while True:
+            if retry_time_s is not None and control.stop_requested():
+                raise SpectrumMeasurementStopped()
+            failure = None
+            try:
+                device = open_smu(params.com_port, app_settings)
+            except OSError as exc:
+                # A failed reopen after a confirmed shutdown has not enabled any outputs.
+                if retry_time_s is None or retry_point is None or not safe_shutdown_confirmed:
+                    raise
+                if not retry_point(idx, float(voltage_array[idx - 1]), retry_time_s, exc):
+                    stopped_by_user = True
+                    break
+                continue
+            with device as smu:
                 try:
+                    if control.stop_requested():
+                        raise SpectrumMeasurementStopped()
+                    if report_shutdown:
+                        report_shutdown(None)
                     start_voltage_measurement(smu, params, app_settings, log)
                     time.sleep(0.3)
 
-                    for idx, voltage in enumerate(voltage_array, start=1):
+                    first_point = idx
+                    for idx, voltage in enumerate(voltage_array[first_point - 1:], start=first_point):
                         if control.stop_requested():
                             stopped_by_user = True
                             final_status = "STOPPED" if final_status == "FAILED" else final_status
                             log("Съёмка спектров остановлена пользователем.")
                             break
                         log(f"\nСпектр {pixel_id}: точка {idx}/{len(voltage_array)}, V={voltage:.3f} В")
+                        helper.active_integration_time_s = (
+                            helper.initial_integration_time() if retry_time_s is None else retry_time_s
+                        )
                         smu.smu1.set.voltage(float(voltage), response=0)
                         time.sleep(params.settle_time_voltage_s)
 
@@ -722,6 +763,7 @@ def run_spectrum_measurement(
                                     else None
                                 ),
                                 stop_requested=control.stop_requested,
+                                retry_time_s=retry_time_s,
                                 electrical_safety_check=check_electrical_safety,
                             )
                         except SpectrumPixelRejected as exc:
@@ -752,6 +794,7 @@ def run_spectrum_measurement(
                             final_status = "STOPPED" if final_status == "FAILED" else final_status
                             log("Съёмка спектров остановлена пользователем.")
                             break
+                        retry_time_s = None
                         if opt is None:
                             status = "FAILED"
                             summary_writer.writerow(
@@ -866,10 +909,28 @@ def run_spectrum_measurement(
                             f"  Сохранено: T_int={t_int*1000:.2f} мс, "
                             f"raw peak={raw_peak_int:.0f} @ {raw_peak_wl:.1f} нм, {status}"
                         )
+                except TonghuiConnectionError as exc:
+                    if retry_point is None:
+                        raise
+                    failure = exc
                 finally:
                     safe_shutdown_confirmed = shutdown_smu_with_reconnect(smu, params.com_port, log=log)
-    if not safe_shutdown_confirmed:
-        raise RuntimeError("Не удалось подтвердить выключение SMU после съёмки спектра.")
+                    if report_shutdown:
+                        report_shutdown(safe_shutdown_confirmed)
+                    if not safe_shutdown_confirmed:
+                        raise RuntimeError("Не удалось подтвердить выключение SMU. Отключите выходы вручную.")
+            if failure is None:
+                break
+            if control.stop_requested():
+                raise SpectrumMeasurementStopped()
+            retry_time_s = helper.active_integration_time_s
+            log(f"Спектр {pixel_id}, точка {idx}: {failure}")
+            if not retry_point(idx, float(voltage_array[idx - 1]), retry_time_s, failure):
+                stopped_by_user = True
+                break
+
+    if stopped_by_user and final_status == "FAILED":
+        final_status = "STOPPED"
 
     if rejected_pixel:
         log(

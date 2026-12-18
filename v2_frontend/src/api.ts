@@ -656,6 +656,7 @@ export type SpectrumState = {
   point_count?: number; latest_spectrum: SpectrumCurve | null;
   optimization: (SpectrumCurve & {iteration: number}) | null;
   decision?: {id: string; kind: string; message: string; actions: string[];
+    point?: number; voltage_V?: number; integration_time_s?: number;
     pixel_id?: string; status?: string; replacement_pixels?: string[]} | null;
   message?: string; error: string | null; safe_shutdown_confirmed: boolean | null;
   result: {file: string | null; raw_files: string[]; status: string;

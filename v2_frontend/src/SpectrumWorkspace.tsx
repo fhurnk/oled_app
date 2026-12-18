@@ -4,7 +4,7 @@ import {
   type ActiveSeries, type SpectrumCurve, type SpectrumPreflight, type SpectrumState,
   type SpectrumTarget
 } from "./api";
-import { Button, Notice, Panel } from "./design-system/components";
+import { Button, Dialog, Notice, Panel } from "./design-system/components";
 
 const numericFields: [string, string, string][] = [
   ["voltage_start", "Начало, В", "0.1"], ["voltage_end", "Конец, В", "0.1"],
@@ -17,6 +17,7 @@ const numericFields: [string, string, string][] = [
 const statusLabels: Record<string, string> = {
   idle: "Ожидание", running: "Съёмка спектров", stop_requested: "Безопасная остановка",
   completed: "Завершено", stopped: "Остановлено", failed: "Ошибка", processing: "Обработка",
+  awaiting_point_retry: "Сбой связи с TH1992",
   awaiting_next_pixel: "Ожидается установка пикселя", awaiting_no_contact: "Нужно решение по контакту",
   awaiting_rejected_data: "Нужно решение по данным", awaiting_replacement: "Нужно выбрать замену"
 };
@@ -137,6 +138,7 @@ export default function SpectrumWorkspace({initialTarget = null}: {initialTarget
     finally { setBusy(false); }
   }
 
+  const retry = state?.decision?.kind === "point_retry" ? state.decision : null;
   const curve = state?.optimization ?? state?.latest_spectrum ?? null;
   return <section className="spectrum-workspace">
     {!connected && <Notice tone="warning" title="Соединение восстанавливается">Измерение продолжает выполняться на сервере; экран восстановит состояние.</Notice>}
@@ -177,6 +179,17 @@ export default function SpectrumWorkspace({initialTarget = null}: {initialTarget
       </div>
       {preflight && <p>{preflight.note}<br />Диапазон первой съёмки: {preflight.effective_voltage_start}–{preflight.params.voltage_end} В, {preflight.point_count} точек.{preflight.queue && <><br />Пикселей в очереди от выбранной позиции: {preflight.queue.total}.</>}<br />Папка результатов: {preflight.output_root}</p>}
     </Panel>
+    {retry && <Dialog open title={"Сбой связи с TH1992 · " + retry.pixel_id}
+      onClose={() => { if (!busy && connected) void decision("stop"); }}
+      footer={<>
+        <Button variant="danger" disabled={busy || !connected} onClick={() => void decision("stop")}>Остановить съёмку</Button>
+        <Button variant="primary" disabled={busy || !connected} onClick={() => void decision("retry")}>Повторить точку {retry.point}</Button>
+      </>}>
+      <p>Точка {retry.point} · {retry.voltage_V} В
+        {retry.integration_time_s != null && " · T_int = " + Number((retry.integration_time_s * 1000).toFixed(3)) + " мс"}</p>
+      <p>Оба выхода отключены. Оставьте этот пиксель на установке. После повтора съёмка продолжится со следующей точки. Предыдущие спектры сохранятся.</p>
+      <details><summary>Подробности ошибки</summary>{retry.message}</details>
+    </Dialog>}
     {state?.decision?.kind === "next_pixel" && <Panel><h2>Следующий пиксель · {state.decision.pixel_id}</h2><p>{state.decision.message}</p><div className="ivl-actions"><Button variant="primary" disabled={busy || !connected} onClick={() => void decision("measure")}>Пиксель установлен — снять</Button><Button disabled={busy || !connected} onClick={() => void decision("skip")}>Пропустить</Button><Button variant="danger" disabled={busy || !connected} onClick={() => void decision("stop")}>Завершить очередь</Button></div></Panel>}
     {state?.decision?.kind === "no_contact" && <Panel><h2>Нет контакта · {state.decision.pixel_id}</h2><p>{state.decision.message} Выходы SMU отключены.</p><div className="ivl-actions"><Button variant="primary" disabled={busy || !connected} onClick={() => void decision("retry")}>Повторить после проверки</Button><Button disabled={busy || !connected} onClick={() => void decision("continue")}>Продолжить очередь</Button><Button variant="danger" disabled={busy || !connected} onClick={() => void decision("stop")}>Завершить очередь</Button></div></Panel>}
     {state?.decision?.kind === "rejected_data" && <Panel><h2>Электрическое ограничение · {state.decision.pixel_id}</h2><p>{state.decision.message} Статус: {state.decision.status}. Выходы SMU отключены.</p><div className="ivl-actions"><Button variant="primary" disabled={busy || !connected} onClick={() => void decision("keep")}>Сохранить диагностический XLSX</Button><Button disabled={busy || !connected} onClick={() => void decision("delete")}>Удалить частичные данные</Button><Button variant="danger" disabled={busy || !connected} onClick={() => void decision("stop")}>Завершить без журнала</Button></div></Panel>}
