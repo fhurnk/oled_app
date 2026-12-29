@@ -36,7 +36,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="OLED Measurement App 2 Alpha",
+    name="OLED Measurement App 2 Beta",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -55,5 +55,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name="OLED Measurement App 2 Alpha",
+    name="OLED Measurement App 2 Beta",
 )

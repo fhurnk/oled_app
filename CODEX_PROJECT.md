@@ -6,7 +6,7 @@ This file is written for Codex agents. Read it before editing the project.
 
 - Checkpoint 46 adds TH1992 USBTMC via PyVISA and system VISA. Use USBTMC or an explicit USB INSTR resource.
 
-- Current app version: `v2.0.1-alpha`
+- Current app version: `v2.0.1-beta`
 - Checkpoint 45 retries only the interrupted spectrum point on TH1992 I/O failure after confirmed shutdown and operator approval. The existing spectrum decision endpoint handles point_retry.
 - Checkpoint 44 adds IVL J/L mode using per-point current density and calibrated luminance. The IVL smoke test compares both fields with the workbook.
 - Checkpoint 43 draws new IVL points individually between polls using `v2_frontend/src/ivlPlayback.ts`.
@@ -41,7 +41,7 @@ Checkpoint 38 provides operator retry for a TH1992 I/O failure after
 confirmed shutdown. It repeats only the interrupted IVL cycle and replaces
 its CSV rows on success.
 
-The active prerelease is `v2.0.1-alpha`. The v2 migration began with
+The active prerelease is `v2.0.1-beta`. The v2 migration began with
 `v2.0.0-alpha`, based on stable `v1.9.1`. Advance the version only at the
 user's request. Stage 0
 is recorded in `docs/v2_functional_parity_checklist.md`; Stage 1's tested
@@ -237,11 +237,11 @@ For a normal release:
 
 The release script uses `gh` when available, otherwise GitHub REST API with `GITHUB_TOKEN` or `GH_TOKEN`.
 
-Publish the first `v2.0.1-alpha` checkpoint with a new tag and mark the
+Publish the first `v2.0.1-beta` checkpoint with a new tag and mark the
 GitHub Release as a prerelease:
 
 ```powershell
-.\env\Scripts\python.exe .\scripts\create_github_release.py v2.0.1-alpha --prerelease --latest false
+.\env\Scripts\python.exe .\scripts\create_github_release.py v2.0.1-beta --prerelease --latest false
 ```
 
 Run every network publication command outside the restricted Codex sandbox: `gh auth status`, branch and tag pushes, and GitHub Release creation or editing. From Codex, request unsandboxed/escalated execution so the process can use the real `%APPDATA%`, Windows Credential Manager, and keyring. A failed authentication check inside the sandbox is not authoritative; repeat it outside the sandbox before asking the user to log in again.

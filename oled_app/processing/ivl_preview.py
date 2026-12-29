@@ -18,7 +18,7 @@ THUMBNAIL_SUFFIX = "_thumbnail.png"
 THUMBNAIL_FOLDER = "thumbnails"
 OLED_CURRENT_COLOR = "#0B61A4"
 PHOTODIODE_CURRENT_COLOR = "#C43C30"
-THUMBNAIL_RENDER_VERSION = "2"
+THUMBNAIL_RENDER_VERSION = "3"
 THUMBNAIL_RENDER_VERSION_KEY = "OLED IVL thumbnail version"
 IVL_TIMESTAMP_SUFFIX_RE = re.compile(
     r"(?:_\d{2}-\d{2}-\d{4}_\d{1,2}h\d{2}m\d{2}s|_\d{8}_\d{6})$",
@@ -196,10 +196,11 @@ def create_ivl_thumbnail(
             y_min,
             y_max,
         )
-        if current_points:
-            draw.line(current_points, fill=OLED_CURRENT_COLOR, width=3)
         if photo_points:
             draw.line(photo_points, fill=PHOTODIODE_CURRENT_COLOR, width=3)
+        # Keep the sample current visible at crossings and coincident curves.
+        if current_points:
+            draw.line(current_points, fill=OLED_CURRENT_COLOR, width=3)
 
     if any_points:
         draw.line(

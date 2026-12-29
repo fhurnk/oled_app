@@ -37,7 +37,7 @@ if (-not $SkipFrontend) {
 }
 
 $pyinstallerWork = Join-Path $projectRoot "build\oled_v2_alpha"
-$pyinstallerDist = Join-Path $projectRoot "dist\OLED Measurement App 2 Alpha"
+$pyinstallerDist = Join-Path $projectRoot "dist\OLED Measurement App 2 Beta"
 Remove-GeneratedDirectory $pyinstallerWork
 Remove-GeneratedDirectory $pyinstallerDist
 
@@ -52,8 +52,8 @@ finally {
     Pop-Location
 }
 
-$exe = Join-Path $projectRoot "dist\OLED Measurement App 2 Alpha\OLED Measurement App 2 Alpha.exe"
+$exe = Join-Path $projectRoot "dist\OLED Measurement App 2 Beta\OLED Measurement App 2 Beta.exe"
 if (-not (Test-Path -LiteralPath $exe)) {
     throw "PyInstaller did not create $exe"
 }
-Write-Output "v2 alpha onedir build ready: $exe"
+Write-Output "v2 beta onedir build ready: $exe"

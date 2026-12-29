@@ -198,7 +198,7 @@ def create_app(
             "application": {
                 "name": "OLED Measurement App",
                 "version": APP_VERSION,
-                "channel": "alpha",
+                "channel": "beta",
                 "stable_base": "v1.9.1",
                 "shell": "WebView2 technical prototype",
             },

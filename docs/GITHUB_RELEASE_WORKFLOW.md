@@ -41,16 +41,16 @@ Useful options:
 .\env\Scripts\python.exe .\scripts\create_github_release.py vX.Y.Z --dry-run
 ```
 
-## Mutable v2.0 Alpha
+## Mutable v2.0 Beta
 
-The active migration prerelease is `v2.0.1-alpha`. Change the active version
+The active migration prerelease is `v2.0.1-beta`. Change the active version
 only at the user's request. For later checkpoints of this prerelease, move the
 same explicit tag and update the existing GitHub Release:
 
 ```powershell
-git tag -f v2.0.1-alpha
-git push --force oled_app refs/tags/v2.0.1-alpha
-.\env\Scripts\python.exe .\scripts\create_github_release.py v2.0.1-alpha --prerelease --latest false --update-existing
+git tag -f v2.0.1-beta
+git push --force oled_app refs/tags/v2.0.1-beta
+.\env\Scripts\python.exe .\scripts\create_github_release.py v2.0.1-beta --prerelease --latest false --update-existing
 ```
 
 The `--update-existing` option creates the release on the first publication and

@@ -130,7 +130,7 @@ def create_diagnostics_snapshot(
     application = {
         "name": "OLED Measurement App",
         "version": APP_VERSION,
-        "channel": "alpha",
+        "channel": "beta",
         "schema_version": API_SCHEMA_VERSION,
         "generated_at": timestamp,
     }

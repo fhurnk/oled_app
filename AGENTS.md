@@ -11,11 +11,11 @@ When a new Codex chat starts in this repository, read these files before changin
 
 ## Versioning, Changelog, And GitHub Releases
 
-The current project release is the prerelease `v2.0.1-alpha`, based on
+The current project release is the prerelease `v2.0.1-beta`, based on
 stable `v1.9.1`. Keep `APP_VERSION`, `CHANGELOG.md`,
-`docs/versions/v2.0.1-alpha.md`, visible docs, tag, and GitHub Release
+`docs/versions/v2.0.1-beta.md`, visible docs, tag, and GitHub Release
 synchronized. During the v2 migration, update this same prerelease and move its
-tag; do not create `alpha-2`, `alpha-3`, or a later project version unless the
+tag; do not create `beta-2`, `beta-3`, or a later project version unless the
 user explicitly requests it.
 
 For every user-visible behavior change, bug fix, documentation change, or release preparation:
@@ -34,9 +34,9 @@ For every user-visible behavior change, bug fix, documentation change, or releas
 9. Create a git tag for the exact version, for example `v1.5.4`, and push it.
 10. Create a GitHub Release for every version tag using `scripts/create_github_release.py vX.Y.Z`, or `gh release create` if GitHub CLI is available. The release title should be the version, and the body should summarize the matching `CHANGELOG.md` entry and link or mention `docs/versions/vX.Y.Z.md`.
 
-For repeated `v2.0.1-alpha` checkpoints, use
-`scripts/create_github_release.py v2.0.1-alpha --prerelease --latest false --update-existing`
-after force-updating the explicit alpha tag. The stable Tkinter entrypoint
+For repeated `v2.0.1-beta` checkpoints, use
+`scripts/create_github_release.py v2.0.1-beta --prerelease --latest false --update-existing`
+after force-updating the explicit beta tag. The stable Tkinter entrypoint
 `oled_modular_app.py` must remain functional and default until the full v2
 parity/hardware checklist passes and the user decides to switch it.
 

@@ -300,7 +300,7 @@ function App() {
             Диагностика
             <small>рабочий</small>
           </button>
-          <div className="build-label">v2.0.0 alpha · этап 7</div>
+          <div className="build-label">v2.0.1-beta</div>
         </div>
       </aside>
 
@@ -309,7 +309,7 @@ function App() {
           <div>
             <div className="title-row">
               <h1>{activeView === "overview" ? "Обзор приложения" : activeView === "ivl" ? "ВАЯХ" : activeView === "spectrum" ? "Спектры" : activeView === "stability" ? "Стабильность" : activeView === "camera" ? "Камера" : activeView === "reports" ? "Отчёты" : activeView === "recalculation" ? "Пересчёты" : activeView === "settings" ? "Настройки приложения" : activeView === "diagnostics" ? "Диагностика" : "Серии OLED"}</h1>
-              <span className="alpha-badge">ALPHA</span>
+              <span className="alpha-badge">BETA</span>
             </div>
             <p>
               {activeView === "overview"

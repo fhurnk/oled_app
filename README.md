@@ -1,6 +1,6 @@
 # OLED Measurement App
 
-Версия: `v2.0.1-alpha`
+Версия: `v2.0.1-beta`
 
 Checkpoint 46 (29.12.2026). В настройках TH1992 введите USBTMC для автоматического выбора единственного
 USB-прибора VISA. Если приборов несколько, укажите полный адрес USB…::INSTR
@@ -69,7 +69,7 @@ Checkpoint 27 (06.10.2026): карта пикселей v2 возвращена 
 
 Приложение для ведения серий измерений OLED-пикселей: ВАЯХ/IVL, спектры, стабильность, журнал серии и экспорт данных в Excel.
 
-`v2.0.1-alpha` продолжает переход к отдельной FastAPI/React/WebView2-оболочке.
+`v2.0.1-beta` продолжает переход к отдельной FastAPI/React/WebView2-оболочке.
 Зафиксировано поведение `v1.9.1`, а технический прототип уже собирается в
 автономный `onedir`, открывается в собственном WebView2-окне и выполняет
 simulator-first PoC SMU/спектрометра с live-графиком и безопасной остановкой.
@@ -171,8 +171,8 @@ Stage 8 начат переносом пользовательских данн�
 
 ### Запуск Без Visual Studio
 
-Откройте `dist\OLED Measurement App 2 Alpha\OLED Measurement App 2 Alpha.exe`.
-Переносите всю папку `OLED Measurement App 2 Alpha`, включая `_internal`.
+Откройте `dist\OLED Measurement App 2 Beta\OLED Measurement App 2 Beta.exe`.
+Переносите всю папку `OLED Measurement App 2 Beta`, включая `_internal`.
 В `onedir` включены Python и frontend: отдельно устанавливать Visual Studio,
 Python и Node.js для запуска не требуется. Нужен Windows WebView2 Runtime.
 Launcher проверяет Runtime до открытия окна и показывает понятное сообщение с
@@ -388,7 +388,7 @@ Raw CSV и итоговый XLSX отдельно сохраняют выбра�
 - `oled_app/gui/app.py`, `oled_app/gui/start_screen.py`, `oled_app/gui/measurement_menu.py`, `oled_app/gui/settings_window.py`, `oled_app/gui/camera_window.py`, `oled_app/gui/ivl_window.py`, `oled_app/gui/spectrum_window.py`, `oled_app/gui/stability_window.py`, `oled_app/gui/report_window.py` - базовый класс нового GUI и основные окна приложения.
 - `docs/versions/` - архив описаний версий.
 - `docs/v2_interface_plan.md` - архитектура и этапы современного `.exe`-интерфейса v2.0.
-- `docs/v2_migration_status.md` - текущий этап, политика единого alpha-релиза и принятые ограничения перехода.
+- `docs/v2_migration_status.md` - текущий этап, политика единого beta-релиза и принятые ограничения перехода.
 - `docs/v2_functional_parity_checklist.md` - эталон поведения, форматов и сценариев v1.9.1, которые обязана сохранить v2.
 - `docs/GITHUB_RELEASE_WORKFLOW.md` - порядок публикации версий и GitHub Releases.
 
@@ -400,5 +400,5 @@ Raw CSV и итоговый XLSX отдельно сохраняют выбра�
 - `MIDDLE` - функциональное обновление среднего масштаба.
 - `MINOR` - небольшая правка или точечное добавление.
 
-Текущая версия: `v2.0.1-alpha` — пререлиз перехода на новый интерфейс.
+Текущая версия: `v2.0.1-beta` — пререлиз перехода на новый интерфейс.
 Стабильная функциональная база: `v1.9.1`; основной Tkinter-вход сохранён.
