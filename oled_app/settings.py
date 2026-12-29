@@ -290,6 +290,9 @@ def load_app_settings() -> Dict[str, Any]:
     path = app_settings_path()
     migrate_legacy_app_settings(path)
     settings = deepcopy(DEFAULT_APP_SETTINGS)
+    if not path.exists():
+        # A partial local file also takes precedence over the shared bench profile.
+        path = Path(__file__).parent / "data" / "measurement_profile.json"
     if path.exists():
         try:
             loaded = json.loads(path.read_text(encoding="utf-8"))

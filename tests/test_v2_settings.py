@@ -11,12 +11,25 @@ from unittest.mock import patch
 from oled_app.settings import (
     DEFAULT_APP_SETTINGS,
     application_data_root,
+    load_app_settings,
+    save_app_settings,
     migrate_legacy_app_settings,
 )
 from oled_v2.settings_service import SettingsService, SettingsValidationError
 
 
 class V2SettingsServiceTests(unittest.TestCase):
+    def test_bench_profile_only_applies_to_new_installations(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"OLED_APP_DATA_DIR": folder}):
+            settings = load_app_settings()
+            self.assertEqual(settings["smu_model"], "Tonghui TH1992")
+            self.assertEqual(settings["tonghui"]["address"], "COM8")
+            self.assertEqual(settings["measurement_units"]["pixel_area_mm2"], 16)
+            self.assertEqual(settings["camera"], DEFAULT_APP_SETTINGS["camera"])
+            save_app_settings({"hardware_mode": "sim"})
+            self.assertEqual(load_app_settings()["smu_model"], DEFAULT_APP_SETTINGS["smu_model"])
+            self.assertEqual(load_app_settings()["hardware_mode"], "sim")
+
     def setUp(self) -> None:
         self.current = deepcopy(DEFAULT_APP_SETTINGS)
         self.current["camera"]["photo_quality_settings"] = {"/main/imgsettings/imageformat": "JPEG Fine"}
