@@ -5,7 +5,7 @@
   "smu_model": "Tonghui TH1992",
   "ossila_osr": 5,
   "tonghui": {
-    "address": "COM8",
+    "address": "192.168.22.209:45454",
     "nplc": 1.0,
     "photodiode_limit_uA": 100.0
   },

@@ -4,7 +4,7 @@ This file is written for Codex agents. Read it before editing the project.
 
 ## Current Version
 
-- Checkpoint 48 uses oled_app/data/measurement_profile.json only when local and migrated settings are absent. Real TH1992 on COM8 is selected.
+- Checkpoint 48 uses oled_app/data/measurement_profile.json only when local and migrated settings are absent. Real TH1992 on 192.168.22.209:45454 is selected.
 
 - Checkpoint 47 displays desktop startup errors and logs tracebacks when possible.
 

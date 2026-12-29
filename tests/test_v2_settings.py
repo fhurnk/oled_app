@@ -23,7 +23,7 @@ class V2SettingsServiceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"OLED_APP_DATA_DIR": folder}):
             settings = load_app_settings()
             self.assertEqual(settings["smu_model"], "Tonghui TH1992")
-            self.assertEqual(settings["tonghui"]["address"], "COM8")
+            self.assertEqual(settings["tonghui"]["address"], "192.168.22.209:45454")
             self.assertEqual(settings["measurement_units"]["pixel_area_mm2"], 16)
             self.assertEqual(settings["camera"], DEFAULT_APP_SETTINGS["camera"])
             save_app_settings({"hardware_mode": "sim"})
