@@ -94,7 +94,7 @@ def open_settings_window(app) -> None:
     add_settings_entry(smu_tab, 1, "COM-порт Ossila", com_var)
     ttk.Checkbutton(smu_tab, text="Автоопределение COM Ossila", variable=auto_com_var).grid(row=2, column=1, sticky="w")
     add_settings_entry(smu_tab, 3, "OSR Ossila (1 быстрее, 9 медленнее)", ossila_osr)
-    add_settings_entry(smu_tab, 4, "TH1992: COM USB CDC или IP:порт", tonghui_address)
+    add_settings_entry(smu_tab, 4, "TH1992: COM, USBTMC, USB…::INSTR или IP:порт", tonghui_address)
     add_settings_entry(smu_tab, 5, "TH1992: NPLC", tonghui_nplc)
     add_settings_entry(smu_tab, 6, "TH1992: предел тока фотодиода, мкА", tonghui_pd_limit)
     ttk.Label(smu_tab, text="TH1992: CH1 — OLED, CH2 — фотодиод. Подключение к Force +/−, два провода.",

@@ -38,13 +38,55 @@ def _read_tcp_chunk(sock: socket.socket) -> bytes:
     return chunk
 
 
+def _is_usbtmc(address: str) -> bool:
+    return address.upper() == "USBTMC" or bool(re.fullmatch(
+        r"USB[0-9]*::(?:0x[0-9a-f]+|[0-9]+)::(?:0x[0-9a-f]+|[0-9]+)::[^:\s]+(?:::[0-9]+)?::INSTR",
+        address, re.IGNORECASE,
+    ))
+
+
+class _UsbTmc:
+    def __init__(self, address, stack):
+        try:
+            import pyvisa
+            manager = pyvisa.ResourceManager("@ivi")
+        except (ImportError, OSError, ValueError) as exc:
+            raise OSError("TH1992 USBTMC: требуется системный драйвер VISA (например, NI-VISA) и PyVISA.") from exc
+        stack.callback(manager.close)
+        self.visa_error = pyvisa.errors.Error
+        if address.upper() == "USBTMC":
+            resources = manager.list_resources("USB?*::INSTR")
+            if not resources:
+                raise OSError("VISA не видит USBTMC. Проверьте режим USBTMC на TH1992, кабель и драйвер.")
+            if len(resources) > 1:
+                raise ValueError("Укажите полный адрес VISA нужного прибора: " + ", ".join(resources))
+            address = resources[0]
+        trace_tonghui(f"VISA {address}")
+        self.instrument = manager.open_resource(address, open_timeout=3000)
+        stack.callback(self.instrument.close)
+        self.instrument.read_termination = None
+
+    def write(self, data):
+        self.instrument.timeout = 3000
+        return self.instrument.write_raw(data)
+
+    def read(self, remaining):
+        inst = self.instrument
+        inst.timeout = max(1, math.ceil(remaining * 1000))
+        # USBTMC may signal END without a trailing LF.
+        data, _ = inst.visalib.read(inst.session, _MAX_REPLY_BYTES)
+        return data if data.endswith(b"\n") else data + b"\n"
+
+
 def validate_connection(address: str) -> None:
+    if _is_usbtmc(address):
+        return
     if re.fullmatch(r"COM[1-9][0-9]*", address, re.IGNORECASE):
         return
     host, separator, port = address.rpartition(":")
     if not (host and separator and not any(c.isspace() for c in host)
             and port.isascii() and port.isdecimal() and 1 <= int(port) <= 65535):
-        raise ValueError("Укажите адрес TH1992: COM-порт USB CDC или IP:порт из меню System → Network.")
+        raise ValueError("Укажите адрес TH1992: COM-порт, USBTMC, USB…::INSTR или IP:порт.")
 
 
 class TonghuiTH1992:
@@ -54,9 +96,15 @@ class TonghuiTH1992:
         self._connection = ExitStack()
         self._receive_buffer = b""
         self._reply_desynchronized = False
+        self._usb = None
+        self._io_errors = (OSError,)
         try:
             trace_tonghui(f"OPEN {address}")
-            if address.upper().startswith("COM") and ":" not in address:
+            if _is_usbtmc(address):
+                self._usb = _UsbTmc(address, self._connection)
+                self._io_errors += (self._usb.visa_error,)
+                self._write_bytes = self._usb.write
+            elif address.upper().startswith("COM") and ":" not in address:
                 from serial import Serial
 
                 self._stream = self._connection.enter_context(
@@ -96,7 +144,7 @@ class TonghuiTH1992:
         trace_tonghui(f"> {command}")
         try:
             written = self._write_bytes(data)
-        except OSError as exc:
+        except self._io_errors as exc:
             self._reply_desynchronized = True
             trace_tonghui(f"WRITE ERROR {self._address} ({command}): {exc!r}")
             raise TonghuiConnectionError(f"TH1992 ({self._address}): сбой отправки {command}. {exc}") from exc
@@ -127,8 +175,9 @@ class TonghuiTH1992:
                 trace_tonghui(f"TIMEOUT {self._address} ({command}), pending reply: {line[:128]!r}")
                 raise TimeoutError(f"TH1992: нет полного ответа на {command} за {timeout:g} с ({received}).")
             try:
-                self._receive_buffer += self._read_chunk()
-            except OSError as exc:
+                self._receive_buffer += (self._usb.read(deadline - time.monotonic())
+                                         if self._usb else self._read_chunk())
+            except self._io_errors as exc:
                 self._reply_desynchronized = True
                 trace_tonghui(f"READ ERROR {self._address} ({command}), partial={line[:128]!r}: {exc!r}")
                 raise TonghuiConnectionError(f"TH1992 ({self._address}): сбой чтения ответа на {command}. {exc}") from exc

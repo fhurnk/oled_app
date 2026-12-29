@@ -4,6 +4,8 @@ This file is written for Codex agents. Read it before editing the project.
 
 ## Current Version
 
+- Checkpoint 46 adds TH1992 USBTMC via PyVISA and system VISA. Use USBTMC or an explicit USB INSTR resource.
+
 - Current app version: `v2.0.1-alpha`
 - Checkpoint 45 retries only the interrupted spectrum point on TH1992 I/O failure after confirmed shutdown and operator approval. The existing spectrum decision endpoint handles point_retry.
 - Checkpoint 44 adds IVL J/L mode using per-point current density and calibrated luminance. The IVL smoke test compares both fields with the workbook.

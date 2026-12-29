@@ -168,7 +168,7 @@ export default function SettingsWorkspace({ onSaved }: { onSaved: () => void }) 
               <TextField label="OSR Ossila (1 быстрее, 9 медленнее)" type="number" min={1} max={9} step={1} value={Number.isFinite(draft.ossila_osr) ? String(draft.ossila_osr) : ""} onChange={(event) => updateTop("ossila_osr", event.currentTarget.valueAsNumber)} />
               <label className="settings-check"><input checked={draft.auto_com_port} type="checkbox" onChange={(event) => updateTop("auto_com_port", event.currentTarget.checked)} /><span>Автоматически определять COM-порт Ossila</span></label>
             </> : <>
-              <TextField label="TH1992: COM USB CDC или IP:порт" value={draft.tonghui.address} onChange={(event) => updateNested("tonghui", "address", event.currentTarget.value)} />
+              <TextField label="TH1992: COM, USBTMC, USB…::INSTR или IP:порт" value={draft.tonghui.address} onChange={(event) => updateNested("tonghui", "address", event.currentTarget.value)} />
               {numberField("tonghui", "nplc", "TH1992: NPLC")}
               {numberField("tonghui", "photodiode_limit_uA", "TH1992: предел тока фотодиода, мкА")}
               <p className="settings-help">CH1 — OLED, CH2 — фотодиод. Подключение к Force +/−, два провода.</p>
