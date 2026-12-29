@@ -28,6 +28,18 @@ from oled_v2.logging_setup import log_directory, remove_expired_logs
 
 
 class V2LauncherTests(unittest.TestCase):
+    def test_desktop_startup_error_is_visible_without_console(self) -> None:
+        with patch("oled_v2.launcher.launch_desktop", side_effect=RuntimeError("test failure")), \
+                patch("oled_v2.launcher.sys.stderr", None), \
+                patch("oled_v2.launcher.configure_logging") as log, \
+                patch("oled_v2.launcher.show_windows_error") as dialog:
+            self.assertEqual(main([]), 1)
+            log.return_value.exception.assert_called_once()
+            self.assertIn("test failure", dialog.call_args.args[1])
+            log.side_effect = PermissionError()
+            self.assertEqual(main([]), 1)
+            self.assertEqual(dialog.call_count, 2)
+
     def test_cli_failure_returns_code_without_unhandled_windowed_exception(self) -> None:
         with patch("oled_v2.launcher.status_lines", side_effect=RuntimeError("smoke failed")):
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):

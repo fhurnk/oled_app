@@ -1452,5 +1452,13 @@ def main(argv: Optional[Iterable[str]] = None) -> int:
             return packaging_smoke()
         return launch_desktop(auto_close_after_s=1.5 if args.window_smoke else None)
     except Exception as exc:
-        console_write(f"Не удалось запустить v2 prototype: {exc}", error=True)
+        message = f"Не удалось запустить OLED {APP_VERSION}.\n\n{type(exc).__name__}: {exc}"
+        console_write(message, error=True)
+        if not any(vars(args).values()):
+            try:
+                configure_logging().exception("Desktop startup failed")
+                message += f"\n\nЖурнал: {log_directory() / 'oled-v2.log'}"
+            except Exception:
+                message += "\n\nНе удалось записать журнал."
+            show_windows_error("OLED — ошибка запуска", message)
         return 1
